@@ -74,7 +74,7 @@ class Requests:
                 if "decided_at" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
                     db.execute("ALTER TABLE requests ADD COLUMN decided_at TEXT")
                 columns = {r[1] for r in db.execute("PRAGMA table_info(requests)")}
-                for field in ("created_at", "changed_at"):
+                for field in ("created_at", "changed_at", "owner", "lease", "reminded"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} INTEGER")
                 db.execute("UPDATE requests SET changed_at=unixepoch() WHERE changed_at IS NULL")
@@ -120,13 +120,15 @@ class Requests:
                 UPDATE requests SET status = ?, changed_at=unixepoch(),
                     source_message_id = COALESCE(?, source_message_id),
                     channel_id = COALESCE(?, channel_id),
-                    message_id = COALESCE(?, message_id),
+                    message_id = CASE WHEN ?='awaiting' THEN NULL ELSE COALESCE(?, message_id) END,
+                    owner = NULL, lease = NULL, reminded = NULL,
                     moderator_id = ?, reason = ?,
                     decided_at = CASE WHEN ? IN ('approved','rejected')
                         THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE decided_at END
                 WHERE id = ? AND status = ?
-            """, (after, source_message_id, channel_id, message_id, moderator_id,
-                  reason, after, request_id, before))
+                AND (? != 'pending' OR ? = 'cancelled' OR owner IS NULL OR owner=? OR lease<=unixepoch())
+            """, (after, source_message_id, channel_id, after, message_id, moderator_id,
+                  reason, after, request_id, before, before, after, moderator_id))
             return cursor.rowcount == 1
 
     def interrupted(self, guild_id, status):
@@ -151,3 +153,36 @@ class Requests:
                 db.execute("""DELETE FROM requests WHERE guild_id=?
                     AND status IN ('approved','rejected','cancelled')
                     AND changed_at<unixepoch()-?""", (guild, days*86400))
+
+    def report(self, guild, kind):
+        from commands import LABELS
+        with self.open() as db:
+            if kind == 'stats':
+                lines = [f"{LABELS[r[0]]} — {r[1]}" for r in db.execute(
+                    'SELECT status,count(*) FROM requests WHERE guild_id=? GROUP BY status',(guild,))]
+            elif kind == 'queue':
+                lines = [f"№{r['id']} • <t:{r['changed_at']}:R> • https://discord.com/channels/{guild}/{r['channel_id']}/{r['message_id']}"
+                         for r in db.execute("SELECT * FROM requests WHERE guild_id=? AND status='pending' ORDER BY changed_at LIMIT 10",(guild,))]
+            else:
+                lines = [f"№{r['id']} • {LABELS[r['status']]} • {r['user_id']} • модератор {r['moderator_id']}"
+                         for r in db.execute("SELECT * FROM requests WHERE guild_id=? AND status IN ('approved','rejected') ORDER BY decided_at DESC LIMIT 10",(guild,))]
+        return '\n'.join(lines) or 'Записей нет.'
+
+    def claim(self, key, moderator):
+        with self.open() as db:
+            return db.execute("""UPDATE requests SET owner=?,lease=unixepoch()+900 WHERE id=? AND status='pending'
+                AND (owner IS NULL OR owner=? OR lease<=unixepoch())""",(moderator,key,moderator)).rowcount==1
+
+    def recently_rejected(self, guild, user, seconds):
+        with self.open() as db:
+            return db.execute("""SELECT 1 FROM requests WHERE guild_id=? AND user_id=?
+                AND status='rejected' AND changed_at>unixepoch()-? LIMIT 1""",(guild,user,seconds)).fetchone() is not None
+
+    def overdue(self,guild,minutes):
+        with self.open() as db:
+            return db.execute("""SELECT * FROM requests WHERE guild_id=? AND status='pending'
+                AND reminded IS NULL AND changed_at<=unixepoch()-? ORDER BY changed_at LIMIT 5""",(guild,minutes*60)).fetchall()
+
+    def mark_reminded(self,key,message):
+        with self.open() as db:
+            db.execute('UPDATE requests SET reminded=1 WHERE id=? AND message_id=?',(key,message))

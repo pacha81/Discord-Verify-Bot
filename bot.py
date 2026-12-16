@@ -11,6 +11,7 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 import vault
+import commands
 from admin_tools import enable_events
 from monitoring import monitor
 from performance import Performance, timed_command
@@ -72,6 +73,7 @@ class Rejection(discord.ui.Modal, title="Отклонить заявку"):
         super().__init__(timeout=300)
         self.bot = bot
         self.message = message
+        self.reason.placeholder = (os.getenv('REJECTION_HINT') or 'Например, запись слишком тихая')[:100]
 
     async def on_submit(self, interaction):
         await self.bot.decide(interaction, self.message, self.reason.value.strip())
@@ -99,6 +101,14 @@ class Review(discord.ui.View):
             await interaction.response.send_modal(Rejection(self.bot, interaction.message))
         else:
             await interaction.response.send_message("Нужна роль модератора.", ephemeral=True)
+
+    @discord.ui.button(label="Взять на 15 минут", custom_id="verify:claim")
+    async def claim(self, interaction, button):
+        await self.bot.decide(interaction, interaction.message, action="claim")
+
+    @discord.ui.button(label="Повторить запись", custom_id="verify:retry")
+    async def retry(self, interaction, button):
+        await self.bot.decide(interaction, interaction.message, action="retry")
 
     async def on_error(self, interaction, error, item):
         await self.bot.interaction_error(interaction, error)
@@ -140,6 +150,7 @@ class VerifyBot(discord.Client):
             name="verify_panel", description="Разместить кнопку проверки в этом канале",
             guild=self.configured_guild,
         )(self.publish_entry)
+        commands.register(self)
         self.recovery_lock = asyncio.Lock()
         self.uploading: set[int] = set()
         self.upload_slots = asyncio.Semaphore(max(1, min(5, int(os.getenv("UPLOAD_LIMIT") or 3))))
@@ -181,6 +192,12 @@ class VerifyBot(discord.Client):
             try:
                 if self.is_ready():
                     await self.reconcile()
+                    minutes = int(os.getenv("ALERT_MINUTES") or 0)
+                    if minutes > 0 and self.started:
+                        for item in await self.db_call(self.store.overdue, self.cfg.guild, minutes):
+                            channel = await self.review_channel(self.get_guild(self.cfg.guild))
+                            await channel.send(f"Заявка №{item['id']} ожидает решения с <t:{item['changed_at']}:f>. /queue")
+                            await self.db_call(self.store.mark_reminded, item['id'], item['message_id'])
             except Exception:
                 log.exception("Сбой сверки заявок. Повтор через минуту.")
 
@@ -363,6 +380,9 @@ class VerifyBot(discord.Client):
         if member is None or not member.get_role(self.cfg.required):
             await interaction.followup.send("Подать заявку пока нельзя. У вас нет нужной роли.")
             return
+        delay = int(os.getenv("REAPPLY_SECONDS") or 0)
+        if delay > 0 and await self.db_call(self.store.recently_rejected, self.cfg.guild, member.id, delay):
+            return await interaction.followup.send(f"Повторная подача доступна через {delay} секунд после отказа.")
         row = await self.db_call(self.store.start, self.cfg.guild, member.id)
         if row["status"] != "awaiting":
             await interaction.followup.send("У вас уже есть активная заявка.")
@@ -447,6 +467,8 @@ class VerifyBot(discord.Client):
                     f"Заявка №{request_id}\nУчастник: <@{message.author.id}>\n"
                     f"ID: `{message.author.id}`\n"
                     f"Отправлено: {discord.utils.format_dt(message.created_at, 'F')}",
+                    embed=discord.Embed(title=os.getenv("REVIEW_TITLE") or "Проверка записи",
+                                        colour=discord.Colour.blurple(), timestamp=message.created_at),
                     file=discord.File(audio, filename="voice-message.ogg"),
                     view=Review(self), nonce=message.id,
                 )
@@ -477,7 +499,7 @@ class VerifyBot(discord.Client):
         )
 
     @timed_command("decide")
-    async def decide(self, interaction, message, rejection=None):
+    async def decide(self, interaction, message, rejection=None, *, action=None):
         if not self.can_moderate(interaction):
             await interaction.response.send_message("Нужна роль модератора.", ephemeral=True)
             return
@@ -500,12 +522,21 @@ class VerifyBot(discord.Client):
             return
         request_id = row["id"]
 
+        if action == "claim":
+            ok = await self.db_call(self.store.claim, request_id, moderator.id)
+            return await reply("Заявка закреплена за вами на 15 минут." if ok else "Заявка уже занята.")
+        if action == "retry":
+            if not await self.db_call(self.store.change, request_id, "pending", "awaiting", moderator_id=moderator.id):
+                return await reply("Заявка занята или обработана.")
+            recipient = await self.member(guild, row["user_id"])
+            delivered = bool(recipient) and await self.dm(recipient, "Модератор просит отправить новую голосовую запись в этот чат.")
+            return await self.finish_review(message, reply, "возвращена для повторной записи", delivered)
         if rejection is not None:
             if not await self.db_call(self.store.change, request_id, "pending", "rejected",
                                      moderator_id=moderator.id, reason=rejection):
                 await reply("Заявка уже обработана или обрабатывается.")
                 return
-            notice = "Ваша заявка отклонена."
+            notice = os.getenv("REJECT_TEXT") or "Ваша заявка отклонена."
             if rejection:
                 notice += f"\nПричина: {rejection}"
             notice += "\nДля новой заявки используйте /verify."
@@ -595,7 +626,7 @@ class VerifyBot(discord.Client):
                                     type(error).__name__, getattr(error, "code", None))
         link = f"https://discord.com/channels/{guild.id}/{self.cfg.main}"
         detail = "Вы перемещены в закрытый голосовой канал." if moved else f"Вход в канал: {link}"
-        return await self.dm(member, f"Ваша заявка одобрена. {detail}"), move_failed
+        return await self.dm(member, (os.getenv("APPROVE_TEXT") or "Ваша заявка одобрена.") + " " + detail), move_failed
 
     async def finish_review(self, message, reply, decision, delivered, move_failed=False):
         result = f"Заявка {decision}."

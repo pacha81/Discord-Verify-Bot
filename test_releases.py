@@ -35,3 +35,20 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
         self.db.maintain(1,1,0)
         self.assertIsNone(self.db.active(1,7))
         self.assertIsNotNone(self.db.active(2,7))
+
+    async def test_claim_and_retry(self):
+        self.db.change(self.key,'awaiting','pending',message_id=21,channel_id=5)
+        self.assertTrue(self.db.claim(self.key,12))
+        self.assertFalse(self.db.claim(self.key,13))
+        self.assertFalse(self.db.change(self.key,'pending','approving',moderator_id=13))
+        self.assertTrue(self.db.change(self.key,'pending','awaiting',moderator_id=12))
+        self.assertIsNone(self.db.by_message(1,5,21))
+
+    async def test_commands(self):
+        import commands
+        it=Mock(guild_id=1,user=Mock(id=7))
+        self.assertIn('№',await commands.answer(self.client,it,'status'))
+        self.client.member=AsyncMock(return_value=None)
+        self.assertIn('модератора',await commands.answer(self.client,it,'queue'))
+        await commands.answer(self.client,it,'cancel')
+        self.assertIsNone(self.db.active(1,7))
