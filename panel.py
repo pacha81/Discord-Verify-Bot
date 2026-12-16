@@ -275,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/events": admin_tools.events}.get(self.path)
         if self.path in ("/queue","/members","/moderators"):
             read = lambda: admin_tools.report_data(self.path[1:])
+        if self.path in ("/analytics/1","/analytics/7","/analytics/30"):
+            read = lambda: admin_tools.analytics(self.path.split("/")[-1])
         if read:
             try:
                 return self.respond(200, json.dumps(read(), ensure_ascii=False), "application/json")

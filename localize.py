@@ -1,5 +1,6 @@
 """Translate static UI literals only. Never rewrite user-submitted content."""
 TEXT = {
+'Период':'Period','24 часа':'24 hours','7 дней':'7 days','30 дней':'30 days','Среднее ожидание':'Average wait',
 'Управление ботом':'Bot dashboard','Выйти':'Sign out','Подключение к панели…':'Connecting…',
 'Запустить':'Start','Перезапустить':'Restart','Остановить':'Stop',
 'Состояние бота':'Bot status','Последние 5 минут':'Last 5 minutes',

@@ -61,3 +61,17 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(admin_tools.report_data('queue')[0][-1],'https://discord.com/channels/1/5/9')
             self.db.change(self.key,'pending','approved',moderator_id=88)
             self.assertEqual(admin_tools.report_data('moderators'),[['88',1,1,0]])
+
+    async def test_chart(self):
+        import admin_tools
+        from unittest.mock import patch
+        self.db.change(self.key,'awaiting','approved')
+        self.db.change(self.db.start(2,7)['id'],'awaiting','rejected')
+        with patch.object(admin_tools,'config',return_value={'DATABASE_PATH':str(self.db.path),'GUILD_ID':'1'}), patch('vault.master',return_value=self.db.key):
+            for days,n in [(1,24),(7,7),(30,30)]:
+                data=admin_tools.analytics(days)
+                self.assertEqual(len(data),n)
+                self.assertEqual(sum(r[1] for r in data),1)
+                self.assertEqual(sum(r[2] for r in data),0)
+            with self.assertRaises(ValueError):
+                admin_tools.analytics(0)

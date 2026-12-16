@@ -138,3 +138,28 @@ def report_data(section):
             SELECT {column},count(*),sum(status='approved'),sum(status='rejected')
             FROM requests WHERE guild_id=? AND status IN ('approved','rejected')
             AND {column} IS NOT NULL GROUP BY {column} ORDER BY count(*) DESC LIMIT 100""",(guild,))]
+
+
+def analytics(period):
+    """Group completed decisions by UTC hour/day. Exclude unknown submission times."""
+    import time
+    period = int(period)
+    if period not in (1, 7, 30):
+        raise ValueError("Некорректный период")
+    step = 3600 if period == 1 else 86400
+    size = 24 if period == 1 else period
+    start = int(time.time()) // step * step - (size-1)*step
+    cfg = config()
+    path = ROOT / (cfg.get("DATABASE_PATH") or "data/verify.sqlite3")
+    bins = [[start+i*step, 0, 0, None] for i in range(size)]
+    if not path.exists():
+        return bins
+    with closing(vault.connect(path, vault.master(ROOT), readonly=True)) as db:
+        for row in db.execute("""SELECT (unixepoch(decided_at)-?)/?,sum(status='approved'),
+                 sum(status='rejected'), round(avg(CASE WHEN created_at<=unixepoch(decided_at)
+                 THEN (unixepoch(decided_at)-created_at)/60.0 END),1)
+                 FROM requests WHERE guild_id=? AND status IN ('approved','rejected')
+                 AND unixepoch(decided_at)>=? AND unixepoch(decided_at)<? GROUP BY 1""",
+                 (start,step,int(cfg["GUILD_ID"]),start,start+size*step)):
+            bins[row[0]][1:] = list(row)[1:]
+    return bins

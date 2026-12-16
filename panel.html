@@ -32,17 +32,24 @@ body.light{background:#f1f5f8;color:#162939;--accent:#006750;--muted:#42576b;--s
 .light .tile b,.light small,.light #owner{color:var(--muted)}.light td,.light th{border-color:var(--line)}
 .light polyline{stroke:#007b66}.light #err{color:#9d2424}
 @media(max-width:680px){main{padding:16px 10px}section{padding:14px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{padding:10px;overflow-wrap:anywhere}.tile b{font-size:19px}main>header h1{flex-basis:100%}nav{flex-wrap:nowrap;overflow:auto}nav button{white-space:nowrap}button{padding:10px;font-size:14px}header{flex-wrap:wrap}pre{font-size:12px}}
+#chart{display:flex;gap:4px;align-items:flex-end;height:156px;padding:10px 0;overflow:auto}
+#chart button{padding:0;flex:1;min-width:5px;height:100%;display:flex;justify-content:flex-end;flex-direction:column;background:transparent;border-bottom:2px solid var(--line)}
+#chart svg{width:100%;height:100%}#chart button:focus{outline:2px solid var(--accent)}
+#range{width:auto}#alert{color:#f6c970}.light #alert{color:#8c4400}
 </style><main><header><h1>Управление ботом</h1><button id="theme">Тема ◐</button><button id="language">RU / EN</button><form method="post" action="/logout"><button>Выйти</button></form></header><section class="bar"><strong id="state">Подключение к панели…</strong><div><button id="start" disabled>Запустить</button><button id="restart" disabled>Перезапустить</button><button id="stop" disabled>Остановить</button></div></section><p id="err" role="alert"></p><small id="owner"></small>
 <section><header><h2>Состояние бота</h2><small>Последние 5 минут</small></header>
-<div class="grid" id="resources"></div></section>
+<p id="alert" role="status"></p><div class="grid" id="resources"></div></section>
 <section><header><h2>Задержки</h2><small>До 60 минут · мс</small></header>
 <div class="table"><table id="timings"><thead><tr><th>Операция</th><th>Последняя</th><th>Мин.</th><th>Средняя</th><th>p95</th><th>Макс.</th><th>Замеров</th></tr></thead><tbody></tbody></table></div>
 <small>В 95% замеров задержка не превышала p95. Прочерк означает, что данных ещё нет. Gateway измеряется по последнему доступному значению каждые 5 секунд.</small></section>
 <section><header><h2>Заявки</h2><small>За всё время на этом сервере</small></header>
 <div class="grid" id="requests"></div></section>
 <section><header><h2>Последняя резервная копия</h2><span id="backup">—</span></header></section>
-<nav aria-label="Управление"><button data-page="history">Решения</button><button data-page="queue">Очередь</button><button data-page="members">Участники</button><button data-page="moderators">Модераторы</button><button data-page="events">Ошибки и предупреждения</button><button data-page="settings">Настройки</button></nav>
+<nav aria-label="Управление"><button data-page="history">Решения</button><button data-page="analytics">Аналитика</button><button data-page="queue">Очередь</button><button data-page="members">Участники</button><button data-page="moderators">Модераторы</button><button data-page="events">Ошибки и предупреждения</button><button data-page="settings">Настройки</button></nav>
 <section><header><h2 id="heading"></h2><button id="reload">Обновить</button></header>
+<div id="analysis" hidden><select id="range" aria-label="Период">
+<option value="1">24 часа</option><option value="7">7 дней</option><option value="30">30 дней</option></select>
+<p id="totals"></p><div id="chart"></div><small id="point"></small></div>
 <input type="search" id="filter" placeholder="Поиск по ID, причине или сообщению" aria-label="Поиск">
 <select id="errors" aria-label="Уровень"><option value="">Все уровни</option><option>ERROR</option><option>WARNING</option><option>CRITICAL</option></select>
 <div class="table" id="results"></div>
@@ -96,6 +103,13 @@ function showTimings(metrics){
   }
 }
 function render(m){
+  const warnings=[];
+  if(m.cpu>80)warnings.push('CPU > 80%');
+  for(const [key,ms] of Object.entries({loop:100,db:100,ack:2000,api:2000})){
+    const entry=m.performance?.[key];
+    if(entry?.n>=5 && entry.p95>ms) warnings.push(measures[key]+' p95 > '+ms+' ms');
+  }
+  el('alert').textContent=warnings.join(' · ');
   if(m.updated!==lastSample || !el('timings').tBodies[0].rows.length)showTimings(m.performance);
   if(born!==m.born){for(const key in series)series[key]=[];born=m.born;}
   for(const [key,unit] of Object.entries({cpu:' %',ram:' МиБ',ping:' мс'})){
@@ -145,6 +159,30 @@ let page, rows=[], revision=0;
 const form=el('settings');
 const local=t=>t?new Date(t).toLocaleString('ru-RU'):'—';
 const reports={queue:['Заявка','Участник','Назначено','Возраст, мин','Discord'],members:['Участник','Всего','Одобрено','Отклонено'],moderators:['Модератор','Всего','Одобрено','Отклонено']};
+function chart(){
+  const total=i=>rows.reduce((a,r)=>a+r[i],0);
+  el('totals').textContent='● Одобрено '+total(1)+'   /   ◆ Отклонено '+total(2)+'   ·   UTC';
+  const top=Math.max(1,...rows.map(r=>r[1]+r[2]));
+  el('chart').replaceChildren();
+  for(const [time,a,b,avg] of rows){
+    const btn=document.createElement('button');
+    const date=new Date(time*1000).toISOString().slice(0,13).replace('T',' ') + ':00 UTC';
+    const label=date+' · Одобрено '+a+' · Отклонено '+b+' · Среднее ожидание '+(avg??'—')+' мин';
+    btn.title=label;btn.setAttribute('aria-label',label);
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 10 100');svg.setAttribute('preserveAspectRatio','none');
+    for(const [value,base,color] of [[a,0,'#42ba97'],[b,a,'#e48572']]){
+      const bar=document.createElementNS(svg.namespaceURI,'rect');
+      for(const [k,v] of Object.entries({width:10,height:100*value/top,y:100-100*(base+value)/top,fill:color}))bar.setAttribute(k,v);
+      svg.append(bar);
+    }
+    btn.append(svg);
+    btn.onfocus=btn.onclick=btn.onmouseenter=()=>el('point').textContent=label;
+    el('chart').append(btn);
+  }
+  el('point').textContent=el('chart').lastElementChild?.title||'';
+}
+el('range').onchange=()=>loadPage('analytics');
 function draw(){
   const history=page==='history';
   const table=document.createElement('table');
@@ -174,11 +212,11 @@ async function loadPage(key){
   const rev=++revision;
   page=key;rows=[];
   for(const b of document.querySelectorAll('[data-page]')) b.setAttribute('aria-selected',b.dataset.page===key);
-  el('heading').textContent={queue:'Очередь',members:'Участники',moderators:'Модераторы',history:'Решения · до 100 записей',events:'Журнал бота · до 200 событий',settings:'Настройки бота'}[key];
-  form.hidden=true;el('results').replaceChildren();el('filter').hidden=key==='settings';el('errors').hidden=key!=='events';
+  el('heading').textContent={analytics:'Аналитика',queue:'Очередь',members:'Участники',moderators:'Модераторы',history:'Решения · до 100 записей',events:'Журнал бота · до 200 событий',settings:'Настройки бота'}[key];
+  form.hidden=true;el('results').replaceChildren();el('analysis').hidden=key!=='analytics';el('filter').hidden=['settings','analytics'].includes(key);el('errors').hidden=key!=='events';
   el('filter').value='';el('feedback').textContent='Загрузка…';
   try{
-    const r=await requestPanel('/'+key,{signal:AbortSignal.timeout(8000)});
+    const r=await requestPanel('/'+key+(key==='analytics'?'/'+el('range').value:''),{signal:AbortSignal.timeout(8000)});
     if(!r.ok)throw Error();
     const data=await r.json();
     if(rev!==revision)return;
@@ -186,7 +224,7 @@ async function loadPage(key){
     if(key==='settings'){
       for(const [name,value] of Object.entries(data))form.elements.namedItem(name).value=value;
       form.hidden=false;
-    }else{rows=data;draw();}
+    }else{rows=data;if(key==='analytics')chart();else draw();}
   }catch{if(rev===revision)el('feedback').textContent='Не удалось загрузить данные.';}
 }
 for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>loadPage(b.dataset.page);
