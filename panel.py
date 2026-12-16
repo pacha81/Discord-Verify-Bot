@@ -1,6 +1,7 @@
 """Локальная панель управления одним процессом бота."""
 import admin_tools
 import localize
+import diagnostics
 import time
 import sqlite3
 from monitoring import read_status
@@ -339,6 +340,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(404,"Сессия завершена")
             record(f"Сессия завершена администратором с {self.client_address[0]}")
             return self.respond(200,"OK")
+        if self.path in ("/diagnostics", "/latest"):
+            try:
+                with actions_lock:
+                    if self.path == "/latest":
+                        return self.respond(200, diagnostics.latest())
+                    if read_status().get("online"):
+                        trigger = diagnostics.DATA / "health.request"
+                        trigger.touch()
+                        previous = diagnostics.DATA / "health.json"
+                        stamp = previous.stat().st_mtime_ns if previous.exists() else 0
+                        for _ in range(50):
+                            if previous.exists() and previous.stat().st_mtime_ns > stamp:
+                                break
+                            time.sleep(.1)
+                    report = diagnostics.local()
+                return self.respond(200, json.dumps(report), "application/json")
+            except Exception:
+                return self.respond(503, "Проверка недоступна")
         if self.path in ("/backup", "/check-backup"):
             try:
                 with actions_lock:

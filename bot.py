@@ -12,6 +12,8 @@ from dotenv import load_dotenv
 
 import vault
 import commands
+import diagnostics
+import json
 from admin_tools import enable_events
 from monitoring import monitor
 from performance import Performance, timed_command
@@ -169,12 +171,13 @@ class VerifyBot(discord.Client):
         self.add_view(Review(self))
         self.add_view(VerifyEntry(self))
         await self.tree.sync(guild=self.configured_guild)
+        self.health_task = asyncio.create_task(self.check_health())
         self.retry_task = asyncio.create_task(self.maintenance())
         self.monitor_task = asyncio.create_task(monitor(self))
         self.lag_task = asyncio.create_task(self.performance.watch_loop())
 
     async def close(self):
-        tasks = [getattr(self, name, None) for name in ("lag_task", "monitor_task", "retry_task")]
+        tasks = [getattr(self, name, None) for name in ("lag_task", "monitor_task", "retry_task", "health_task")]
         for task in tasks:
             if task:
                 task.cancel()
@@ -184,6 +187,19 @@ class VerifyBot(discord.Client):
     async def on_guild_available(self, guild):
         if guild.id == self.cfg.guild and self.is_ready() and not self.started:
             await self.on_ready()
+
+    async def check_health(self):
+        await self.wait_until_ready()
+        trigger = diagnostics.DATA / "health.request"
+        while True:
+            try:
+                if trigger.exists():
+                    trigger.unlink(missing_ok=True)
+                    rows = await diagnostics.permissions(self)
+                    await asyncio.to_thread(vault.atomic, diagnostics.DATA/"health.json", json.dumps(rows).encode())
+            except Exception:
+                log.exception("Не удалось проверить права.")
+            await asyncio.sleep(2)
 
     async def maintenance(self):
         await self.wait_until_ready()

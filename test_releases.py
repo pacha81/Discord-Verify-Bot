@@ -100,3 +100,18 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
             _,key=auth.login('a',dict(username='admin',password='one'))
         with patch('sessions.time.monotonic',return_value=1811):
             self.assertFalse(auth.check(sessions.COOKIE+'='+key,'a'))
+
+    async def test_diagnostic_failure(self):
+        import diagnostics
+        self.client.get_guild=Mock(return_value=None)
+        self.assertEqual((await diagnostics.permissions(self.client))[0][1],'Недоступен')
+
+    async def test_version_validation(self):
+        import diagnostics
+        from unittest.mock import patch
+        with patch('diagnostics.urlopen') as fn:
+            fn.return_value.__enter__.return_value.read.return_value=b'{"tag_name":"v900.2"}'
+            self.assertIn('Есть обновление',diagnostics.latest())
+            fn.return_value.__enter__.return_value.read.return_value=b'{"tag_name":"invalid"}'
+            with self.assertRaises(ValueError):
+                diagnostics.latest()

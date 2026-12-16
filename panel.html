@@ -45,6 +45,8 @@ body.light{background:#f1f5f8;color:#162939;--accent:#006750;--muted:#42576b;--s
 <section><header><h2>Заявки</h2><small>За всё время на этом сервере</small></header>
 <div class="grid" id="requests"></div></section>
 <section><header><h2>Последняя резервная копия</h2><span id="backup">—</span><div id="backupActions"><button id="backupNow">Создать копию</button><button id="checkBackup">Проверить копию</button></div></header></section>
+<section id="health"><header><h2>Диагностика</h2><div><button id="diagnose">Проверить систему</button> <button id="latest">Проверить GitHub</button></div></header>
+<p id="healthOutput" role="status"></p><a href="https://github.com/pacha81/Discord-Verify-Bot/releases" rel="noopener noreferrer" target="_blank">GitHub Releases ↗</a></section>
 <nav aria-label="Управление"><button data-page="history">Решения</button><button data-page="analytics">Аналитика</button><button data-page="queue">Очередь</button><button data-page="members">Участники</button><button data-page="moderators">Модераторы</button><button data-page="events">Ошибки и предупреждения</button><button data-page="sessions">Безопасность</button><button data-page="settings">Настройки</button></nav>
 <section><header><h2 id="heading"></h2><button id="reload">Обновить</button></header>
 <div id="analysis" hidden><select id="range" aria-label="Период">
@@ -73,6 +75,20 @@ const english=document.documentElement.lang==='en';
 document.body.classList.toggle('light',localStorage.theme==='light');
 el('theme').onclick=()=>{localStorage.theme=document.body.classList.toggle('light')?'light':'dark';};
 el('language').onclick=()=>{document.cookie='ui='+(english?'ru':'en')+'; Path=/; Secure; SameSite=Strict; Max-Age=31536000';location.reload();};
+for(const [id,path] of [['diagnose','/diagnostics'],['latest','/latest']]){
+  el(id).onclick=async()=>{
+    el(id).disabled=true;
+    const out=el('healthOutput');
+    out.textContent='Загрузка…';
+    try{
+      const r=await requestPanel(path,{method:'POST',signal:AbortSignal.timeout(30000)});
+      if(!r.ok || id==='latest'){out.textContent=await r.text();return;}
+      const rows=await r.json();out.replaceChildren();
+      for(const row of rows){const text=document.createElement('div');text.textContent=row.join(' · ');out.append(text);}
+    }catch{out.textContent='Не удалось загрузить данные.';}
+    finally{el(id).disabled=false;}
+  };
+}
 let cursor=-1,logs=[],active=false;
 for(const key of ['pointerdown','keydown','wheel'])document.addEventListener(key,()=>active=true);
 for(const [key,path] of [['backupNow','/backup'],['checkBackup','/check-backup']]){
@@ -146,7 +162,7 @@ async function refresh(){
   if (generation !== id) return;
   render(data.metrics);
   const limited=data.role==='moderator';
-  for(const b of document.querySelectorAll('[data-page="events"],[data-page="sessions"],[data-page="settings"],#backupActions,#start,#stop,#restart'))b.hidden=limited;
+  for(const b of document.querySelectorAll('[data-page="events"],[data-page="sessions"],[data-page="settings"],#health,#backupActions,#start,#stop,#restart'))b.hidden=limited;
   el('log').closest('section').hidden=limited;
   const bad=data.lines.some(v=>v.includes('Неудачная попытка входа'));
   if(bad)el('err').textContent='Неудачная попытка входа · см. журнал';
