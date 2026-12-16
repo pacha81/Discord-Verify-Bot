@@ -6,6 +6,8 @@
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-31210/)
 [![Тесты Windows и Linux](https://github.com/pacha81/Discord-Verify-Bot/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/pacha81/Discord-Verify-Bot/actions/workflows/tests.yml)
 
+[![MIT](https://img.shields.io/badge/license-MIT-22865d)](LICENSE)
+
 **Голосовые заявки в Discord с ручной проверкой модератором**
 
 [Скачать для Windows](https://github.com/pacha81/Discord-Verify-Bot/releases/download/v2.3/bot-2.3-win10.zip) · [Настроить Discord](docs/SETUP.md) · [Защитить данные](SECURITY-RU.md)
@@ -74,3 +76,7 @@ nano .env
 В активированном виртуальном окружении выполните `python -m unittest discover -v`. Тесты работают с временными базами и имитациями Discord. Реальный токен не требуется.
 
 [Сценарии проверки и метрики задержки](docs/SETUP.md) · [Результаты GitHub Actions](https://github.com/pacha81/Discord-Verify-Bot/actions) · [Сообщить об ошибке](https://github.com/pacha81/Discord-Verify-Bot/issues)
+
+## Лицензия
+
+[MIT](LICENSE) · © 2026 pacha81
