@@ -118,3 +118,23 @@ def events():
         except (ValueError, InvalidTag):
             continue
     return result
+
+
+def report_data(section):
+    cfg = config()
+    path = ROOT / (cfg.get('DATABASE_PATH') or 'data/verify.sqlite3')
+    if not path.is_file():
+        return []
+    guild = int(cfg['GUILD_ID'])
+    with closing(vault.connect(path,vault.master(ROOT),readonly=True)) as db:
+        if section == 'queue':
+            return [[r[0], str(r[1]), str(r[2] or '—'), max(0,r[3]),
+                     f'https://discord.com/channels/{guild}/{r[4]}/{r[5]}']
+                    for r in db.execute("""SELECT id,user_id,CASE WHEN lease>unixepoch() THEN owner END,
+                        (unixepoch()-changed_at)/60,channel_id,message_id FROM requests
+                        WHERE guild_id=? AND status='pending' ORDER BY changed_at LIMIT 100""",(guild,))]
+        column = {'members':'user_id','moderators':'moderator_id'}[section]
+        return [[str(r[0]),r[1],r[2],r[3]] for r in db.execute(f"""
+            SELECT {column},count(*),sum(status='approved'),sum(status='rejected')
+            FROM requests WHERE guild_id=? AND status IN ('approved','rejected')
+            AND {column} IS NOT NULL GROUP BY {column} ORDER BY count(*) DESC LIMIT 100""",(guild,))]

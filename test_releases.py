@@ -52,3 +52,12 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('модератора',await commands.answer(self.client,it,'queue'))
         await commands.answer(self.client,it,'cancel')
         self.assertIsNone(self.db.active(1,7))
+
+    async def test_reports(self):
+        from unittest.mock import patch
+        import admin_tools
+        with patch.object(admin_tools,'config',return_value={'DATABASE_PATH':str(self.db.path),'GUILD_ID':'1'}), patch('vault.master',return_value=self.db.key):
+            self.db.change(self.key,'awaiting','pending',channel_id=5,message_id=9)
+            self.assertEqual(admin_tools.report_data('queue')[0][-1],'https://discord.com/channels/1/5/9')
+            self.db.change(self.key,'pending','approved',moderator_id=88)
+            self.assertEqual(admin_tools.report_data('moderators'),[['88',1,1,0]])

@@ -1,5 +1,6 @@
 """Локальная панель управления одним процессом бота."""
 import admin_tools
+import localize
 import sqlite3
 from monitoring import read_status
 import vault
@@ -111,6 +112,7 @@ def configure_tls(ip):
 process = None
 reader = None
 lines = deque(maxlen=400)
+log_index = 0
 lock = threading.Lock()
 logger = logging.getLogger("panel")
 
@@ -125,8 +127,10 @@ class EncryptedLog(logging.Formatter):
 
 
 def record(line):
+    global log_index
     line = re.sub(r'https?://\S+|[\w.-]{32,}', '[скрыто]', line)[:1000]
     with lock:
+        log_index += 1
         lines.append(line)
         logger.info("%s", line)
 
@@ -226,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self, code, body, kind="text/plain", cookie=None):
         nonce = secrets.token_urlsafe(20)
         if kind == "text/html":
+            if "ui=en" in self.headers.get("Cookie", "").split("; "):
+                body = localize.english(body)
             body = body.replace("<script>", f'<script nonce="{nonce}">').replace(
                 "<style>", f'<style nonce="{nonce}">')
         data = body.encode("utf-8")
@@ -267,6 +273,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200, (ROOT / "panel.html").read_text("utf-8"), "text/html")
         read = {"/settings": admin_tools.settings, "/history": admin_tools.decisions,
                 "/events": admin_tools.events}.get(self.path)
+        if self.path in ("/queue","/members","/moderators"):
+            read = lambda: admin_tools.report_data(self.path[1:])
         if read:
             try:
                 return self.respond(200, json.dumps(read(), ensure_ascii=False), "application/json")
@@ -284,8 +292,12 @@ class Handler(BaseHTTPRequestHandler):
             if pid and metrics.get("pid") != pid:
                 external = True
             with lock:
-                history = list(lines)
-            return self.respond(200, json.dumps(dict(managed=pid is not None, running=running or external, external=external, metrics=metrics, lines=history), ensure_ascii=False), "application/json")
+                cursor = self.headers.get("X-Log-Cursor", "")
+                offset = int(cursor) if re.fullmatch("[0-9]{1,16}",cursor) else -1
+                end = log_index
+                reset = offset < 0 or offset > end or end-offset > len(lines)
+                history = list(lines) if reset else list(lines)[len(lines)-(end-offset):]
+            return self.respond(200, json.dumps(dict(managed=pid is not None, running=running or external, external=external, metrics=metrics, cursor=end, reset=reset, lines=history), ensure_ascii=False), "application/json")
         self.respond(404, "Страница не найдена")
 
     def do_POST(self):
