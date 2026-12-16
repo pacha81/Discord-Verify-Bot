@@ -1,3 +1,4 @@
+import time
 import asyncio
 import io
 import logging
@@ -143,6 +144,12 @@ class VerifyBot(discord.Client):
         self.uploading: set[int] = set()
         self.upload_slots = asyncio.Semaphore(max(1, min(5, int(os.getenv("UPLOAD_LIMIT") or 3))))
         self.started = False
+        self.verifying = {}
+        self.approving = set()
+        self.history_cursor = {}
+        self.queue_limit = max(1, int(os.getenv("QUEUE_LIMIT") or 20))
+        self.wait_minutes = max(0, int(os.getenv("AWAIT_MINUTES") or 1440))
+        self.retention = max(0, int(os.getenv("HISTORY_DAYS") or 0))
 
     async def db_call(self, method, *args, **kwargs):
         return await self.performance.timed("db", self.store.run(method, *args, **kwargs))
@@ -151,11 +158,12 @@ class VerifyBot(discord.Client):
         self.add_view(Review(self))
         self.add_view(VerifyEntry(self))
         await self.tree.sync(guild=self.configured_guild)
+        self.retry_task = asyncio.create_task(self.maintenance())
         self.monitor_task = asyncio.create_task(monitor(self))
         self.lag_task = asyncio.create_task(self.performance.watch_loop())
 
     async def close(self):
-        tasks = [getattr(self, name, None) for name in ("lag_task", "monitor_task")]
+        tasks = [getattr(self, name, None) for name in ("lag_task", "monitor_task", "retry_task")]
         for task in tasks:
             if task:
                 task.cancel()
@@ -166,28 +174,48 @@ class VerifyBot(discord.Client):
         if guild.id == self.cfg.guild and self.is_ready() and not self.started:
             await self.on_ready()
 
+    async def maintenance(self):
+        await self.wait_until_ready()
+        while True:
+            await asyncio.sleep(60)
+            try:
+                if self.is_ready():
+                    await self.reconcile()
+            except Exception:
+                log.exception("Сбой сверки заявок. Повтор через минуту.")
+
     async def on_ready(self):
+        await self.reconcile()
+
+    async def reconcile(self):
         async with self.recovery_lock:
-            if self.started:
-                return
             guild = self.get_guild(self.cfg.guild)
             if guild is None or guild.unavailable:
                 log.error("Сервер %s недоступен.", self.cfg.guild)
                 return
+            await self.db_call(self.store.maintain, self.cfg.guild, self.wait_minutes, self.retention)
+            now = time.monotonic()
+            self.verifying = {k:v for k,v in self.verifying.items() if v>now}
             for row in await self.db_call(self.store.interrupted, self.cfg.guild, "sending"):
+                if row["id"] in self.uploading:
+                    continue
                 await self.recover_upload(guild, row)
             for row in await self.db_call(self.store.interrupted, self.cfg.guild, "approving"):
+                if row["id"] in self.approving:
+                    continue
                 try:
                     member = await self.member(guild, row["user_id"])
                 except (discord.HTTPException, OSError, asyncio.TimeoutError):
                     log.warning("Не удалось восстановить решение по заявке №%s.", row["id"])
                     continue
                 if member and member.get_role(self.cfg.verified) and not member.get_role(self.cfg.required):
-                    await self.db_call(self.store.change, row["id"], "approving", "approved",
-                                      moderator_id=row["moderator_id"])
-                    await self.approval_notice(member)
+                    if await self.db_call(self.store.change, row["id"], "approving", "approved",
+                                          moderator_id=row["moderator_id"]):
+                        await self.approval_notice(member)
                 else:
                     await self.db_call(self.store.change, row["id"], "approving", "pending")
+            if self.started:
+                return
             self.started = True
             log.info("Бот подключён. Команда /verify зарегистрирована.")
 
@@ -202,15 +230,23 @@ class VerifyBot(discord.Client):
             after = discord.Object(id=discord.utils.time_snowflake(
                 discord.utils.snowflake_time(row["source_message_id"])
             ))
-            async for message in channel.history(after=after, limit=None):
+            after = self.history_cursor.get(row["id"], after)
+            batch = 0
+            async for message in channel.history(after=after, oldest_first=True, limit=200):
+                batch += 1
                 if message.author.id == self.user.id and message.content.startswith(marker):
+                    self.history_cursor.pop(row["id"], None)
                     await self.db_call(self.store.change, row["id"], "sending", "pending", message_id=message.id)
                     return
+            if batch == 200:
+                self.history_cursor[row["id"]] = discord.Object(id=message.id)
+                return
         except discord.NotFound:
             pass
         except (discord.HTTPException, discord.InvalidData, ValueError, OSError, asyncio.TimeoutError):
             log.warning("Не удалось восстановить публикацию заявки №%s.", row["id"])
             return
+        self.history_cursor.pop(row["id"], None)
         await self.db_call(self.store.change, row["id"], "sending", "awaiting")
 
     @staticmethod
@@ -304,6 +340,11 @@ class VerifyBot(discord.Client):
 
     @timed_command("verify")
     async def verify(self, interaction: discord.Interaction):
+        now = time.monotonic()
+        if self.verifying.get(interaction.user.id, 0) > now:
+            await interaction.response.send_message("Подождите 10 секунд перед повтором.", ephemeral=True)
+            return
+        self.verifying[interaction.user.id] = now + 10
         ack = self.performance.timed("ack", interaction.response.defer(ephemeral=True, thinking=True))
         if not self.started or interaction.guild is None:
             await ack
@@ -360,6 +401,9 @@ class VerifyBot(discord.Client):
         # Reserve before waiting so duplicates cannot fill the upload queue.
         request_id = row["id"]
         if request_id in self.uploading:
+            return
+        if len(self.uploading) >= self.queue_limit:
+            await self.dm(message.author, "Очередь заполнена. Повторите отправку через минуту.")
             return
         self.uploading.add(request_id)
         try:
@@ -475,6 +519,16 @@ class VerifyBot(discord.Client):
             await self.finish_review(message, reply, "отклонена", delivered)
             return
 
+        if request_id in self.approving:
+            return await reply("Заявка обрабатывается.")
+        self.approving.add(request_id)
+        try:
+            await self.approve_request(row, moderator, guild, message, reply)
+        finally:
+            self.approving.discard(request_id)
+
+    async def approve_request(self, row, moderator, guild, message, reply):
+        request_id = row["id"]
         if not await self.db_call(self.store.change, request_id, "pending", "approving", moderator_id=moderator.id):
             await reply("Заявка уже обработана или обрабатывается.")
             return
@@ -502,7 +556,7 @@ class VerifyBot(discord.Client):
             try:
                 member = await self.member(guild, row["user_id"])
             except (discord.HTTPException, OSError, asyncio.TimeoutError):
-                await reply("Статус ролей неизвестен. Проверьте роли и перезапустите бота для сверки.")
+                await reply("Статус ролей неизвестен. Бот повторит сверку автоматически.")
                 return
             if not member or not member.get_role(self.cfg.verified) or member.get_role(self.cfg.required):
                 await self.db_call(self.store.change, request_id, "approving", "pending")

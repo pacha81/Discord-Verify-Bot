@@ -31,6 +31,7 @@ async def main():
             client.member = get_member
             times = []
             for _ in range(12):
+                client.verifying.clear()
                 start = time.monotonic()
                 await client.verify(interaction)
                 times.append((time.monotonic()-start)*1000)

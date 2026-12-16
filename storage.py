@@ -73,6 +73,11 @@ class Requests:
                 """)
                 if "decided_at" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
                     db.execute("ALTER TABLE requests ADD COLUMN decided_at TEXT")
+                columns = {r[1] for r in db.execute("PRAGMA table_info(requests)")}
+                for field in ("created_at", "changed_at"):
+                    if field not in columns:
+                        db.execute(f"ALTER TABLE requests ADD COLUMN {field} INTEGER")
+                db.execute("UPDATE requests SET changed_at=unixepoch() WHERE changed_at IS NULL")
                 db.execute("""CREATE INDEX IF NOT EXISTS decision_history
                               ON requests(guild_id, decided_at DESC, id DESC)
                               WHERE status IN ('approved','rejected')""")
@@ -87,8 +92,8 @@ class Requests:
     def start(self, guild_id, user_id):
         with self.open() as db:
             db.execute("""
-                INSERT INTO requests (guild_id, user_id, status)
-                VALUES (?, ?, 'awaiting') ON CONFLICT DO NOTHING
+                INSERT INTO requests (guild_id, user_id, status, created_at, changed_at)
+                VALUES (?, ?, 'awaiting', unixepoch(), unixepoch()) ON CONFLICT DO NOTHING
             """, (guild_id, user_id))
             return self.active(guild_id, user_id, db)
 
@@ -112,7 +117,7 @@ class Requests:
                channel_id=None, message_id=None, moderator_id=None, reason=None):
         with self.open() as db:
             cursor = db.execute("""
-                UPDATE requests SET status = ?,
+                UPDATE requests SET status = ?, changed_at=unixepoch(),
                     source_message_id = COALESCE(?, source_message_id),
                     channel_id = COALESCE(?, channel_id),
                     message_id = COALESCE(?, message_id),
@@ -135,3 +140,14 @@ class Requests:
             return db.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
 
 
+
+    def maintain(self, guild, minutes, days):
+        with self.open() as db:
+            if minutes:
+                db.execute("""UPDATE requests SET status='cancelled', changed_at=unixepoch()
+                    WHERE guild_id=? AND status='awaiting' AND changed_at<=unixepoch()-?""",
+                           (guild, minutes*60))
+            if days:
+                db.execute("""DELETE FROM requests WHERE guild_id=?
+                    AND status IN ('approved','rejected','cancelled')
+                    AND changed_at<unixepoch()-?""", (guild, days*86400))
