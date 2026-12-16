@@ -192,6 +192,9 @@ class VerifyBot(discord.Client):
             try:
                 if self.is_ready():
                     await self.reconcile()
+                    hours = int(os.getenv("AUDIO_RETENTION_HOURS") or 0)
+                    if hours > 0:
+                        await self.remove_old_audio(hours)
                     minutes = int(os.getenv("ALERT_MINUTES") or 0)
                     if minutes > 0 and self.started:
                         for item in await self.db_call(self.store.overdue, self.cfg.guild, minutes):
@@ -200,6 +203,24 @@ class VerifyBot(discord.Client):
                             await self.db_call(self.store.mark_reminded, item['id'], item['message_id'])
             except Exception:
                 log.exception("Сбой сверки заявок. Повтор через минуту.")
+
+    async def remove_old_audio(self, hours):
+        rows = await self.db_call(self.store.expired_audio, self.cfg.guild, self.cfg.review, hours)
+        if not rows:
+            return
+        channel = await self.review_channel(self.get_guild(self.cfg.guild))
+        for row in rows:
+            try:
+                msg = await channel.fetch_message(row["message_id"])
+                if msg.author.id != self.user.id or not msg.content.startswith(f"Заявка №{row['id']}\n"):
+                    continue
+                if msg.attachments:
+                    await msg.edit(attachments=[])
+            except discord.NotFound:
+                pass
+            except discord.HTTPException:
+                continue
+            await self.db_call(self.store.audio_removed, row['id'])
 
     async def on_ready(self):
         await self.reconcile()

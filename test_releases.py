@@ -75,3 +75,28 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sum(r[2] for r in data),0)
             with self.assertRaises(ValueError):
                 admin_tools.analytics(0)
+
+    async def test_expired_audio(self):
+        self.db.change(self.key,'awaiting','pending',message_id=9,channel_id=5)
+        self.assertFalse(self.db.expired_audio(1,5,0))
+        self.db.change(self.key,'pending','approved')
+        self.assertFalse(self.db.expired_audio(1,6,0))
+        self.assertEqual(len(self.db.expired_audio(1,5,0)),1)
+        self.db.audio_removed(self.key)
+        self.assertFalse(self.db.expired_audio(1,5,0))
+
+    async def test_idle_and_revocation(self):
+        import sessions
+        from unittest.mock import patch
+        auth=sessions.Sessions('one',moderator='two')
+        for role,pw in [('admin','one'),('moderator','two')]:
+            code,key=auth.login('a',dict(username=role,password=pw))
+            self.assertEqual(code,303)
+            cookie=sessions.COOKIE+'='+key
+            self.assertEqual(auth.check(cookie,'a'),role)
+            self.assertTrue(auth.revoke(auth.overview()[0][-1]))
+            self.assertFalse(auth.check(cookie,'a'))
+        with patch('sessions.time.monotonic',return_value=10):
+            _,key=auth.login('a',dict(username='admin',password='one'))
+        with patch('sessions.time.monotonic',return_value=1811):
+            self.assertFalse(auth.check(sessions.COOKIE+'='+key,'a'))

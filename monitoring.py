@@ -19,12 +19,12 @@ STATUS = DATA / "status.json"
 log = logging.getLogger("verify.monitor")
 
 
-def snapshot(store, root, now):
+def snapshot(store, root, now, force=False):
     key = hashlib.sha256(str(store.path.resolve()).encode()).hexdigest()[:16]
     folder = root / "backups" / key
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     copies = sorted(folder.glob("snapshot-????????T??????Z.sqlite3"))
-    if copies and 0 <= now - copies[-1].stat().st_mtime < 86400:
+    if not force and copies and 0 <= now - copies[-1].stat().st_mtime < 86400:
         return copies[-1].stat().st_mtime
     stamp = datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     dest = folder / f"snapshot-{stamp}.sqlite3"
@@ -36,8 +36,8 @@ def snapshot(store, root, now):
                 raise sqlite3.DatabaseError("Ошибка проверки снимка")
         staged.chmod(0o600)
         staged.replace(dest)
-    for old in copies[:-6]:
-        old.unlink()
+    for old in sorted(folder.glob("snapshot-????????T??????Z.sqlite3"))[:-7]:
+        old.unlink(missing_ok=True)
     return dest.stat().st_mtime
 
 

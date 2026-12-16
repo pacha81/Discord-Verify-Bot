@@ -163,3 +163,25 @@ def analytics(period):
                  (start,step,int(cfg["GUILD_ID"]),start,start+size*step)):
             bins[row[0]][1:] = list(row)[1:]
     return bins
+
+
+def backup_now(create):
+    from datetime import datetime
+    import hashlib
+    import time
+    import monitoring
+    from storage import Requests
+    cfg = config()
+    db = (ROOT / (cfg.get('DATABASE_PATH') or 'data/verify.sqlite3')).resolve()
+    key = vault.master(ROOT)
+    if not key or not db.is_file():
+        raise ValueError('База недоступна')
+    folder = ROOT / 'data' / 'backups' / hashlib.sha256(str(db).encode()).hexdigest()[:16]
+    if create:
+        monitoring.snapshot(Requests(db,key),ROOT/'data',time.time(),force=True)
+    copies = sorted(folder.glob('snapshot-????????T??????Z.sqlite3'))
+    if not copies:
+        return 'Копий пока нет.'
+    with closing(vault.connect(copies[-1],key,readonly=True)) as con:
+        vault.verify(con)
+    return 'Копия проверена • '+copies[-1].name

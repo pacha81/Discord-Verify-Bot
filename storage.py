@@ -74,7 +74,7 @@ class Requests:
                 if "decided_at" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
                     db.execute("ALTER TABLE requests ADD COLUMN decided_at TEXT")
                 columns = {r[1] for r in db.execute("PRAGMA table_info(requests)")}
-                for field in ("created_at", "changed_at", "owner", "lease", "reminded"):
+                for field in ("created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} INTEGER")
                 db.execute("UPDATE requests SET changed_at=unixepoch() WHERE changed_at IS NULL")
@@ -186,3 +186,13 @@ class Requests:
     def mark_reminded(self,key,message):
         with self.open() as db:
             db.execute('UPDATE requests SET reminded=1 WHERE id=? AND message_id=?',(key,message))
+
+    def expired_audio(self, guild, channel, hours):
+        with self.open() as db:
+            return db.execute("""SELECT id,message_id FROM requests WHERE guild_id=? AND channel_id=?
+                AND message_id IS NOT NULL AND status IN ('approved','rejected','cancelled')
+                AND changed_at<=unixepoch()-? AND audio_cleared IS NULL LIMIT 10""",(guild,channel,hours*3600)).fetchall()
+
+    def audio_removed(self,key):
+        with self.open() as db:
+            db.execute('UPDATE requests SET audio_cleared=1 WHERE id=?',(key,))

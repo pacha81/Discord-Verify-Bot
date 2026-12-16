@@ -1,6 +1,7 @@
 """Локальная панель управления одним процессом бота."""
 import admin_tools
 import localize
+import time
 import sqlite3
 from monitoring import read_status
 import vault
@@ -259,8 +260,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.respond(code, page.replace("OTPHIDDEN", "" if self.server.auth.otp else "hidden"), "text/html")
 
     def authorized(self):
-        return self.server.auth.check(self.headers.get("Cookie", ""), self.client_address[0],
-                                      self.command == "POST" and self.path == "/logout")
+        self.role = self.server.auth.check(self.headers.get("Cookie", ""), self.client_address[0],
+            self.command == "POST" and self.path == "/logout",
+            touch=self.path != "/status" or self.headers.get("X-Active") == "1")
+        return bool(self.role)
 
     def do_GET(self):
         if self.headers.get("Host") != self.server.panel_host:
@@ -271,6 +274,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(401, "Войдите в панель")
         if self.path == "/":
             return self.respond(200, (ROOT / "panel.html").read_text("utf-8"), "text/html")
+        if self.role != "admin" and self.path not in ("/status","/history","/queue","/members","/moderators","/analytics/1","/analytics/7","/analytics/30"):
+            return self.respond(403,"Требуется администратор.")
+        if self.path == "/sessions":
+            return self.respond(200,json.dumps(self.server.auth.overview()),"application/json")
         read = {"/settings": admin_tools.settings, "/history": admin_tools.decisions,
                 "/events": admin_tools.events}.get(self.path)
         if self.path in ("/queue","/members","/moderators"):
@@ -299,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                 end = log_index
                 reset = offset < 0 or offset > end or end-offset > len(lines)
                 history = list(lines) if reset else list(lines)[len(lines)-(end-offset):]
-            return self.respond(200, json.dumps(dict(managed=pid is not None, running=running or external, external=external, metrics=metrics, cursor=end, reset=reset, lines=history), ensure_ascii=False), "application/json")
+            return self.respond(200, json.dumps(dict(role=self.role,managed=pid is not None, running=running or external, external=external, metrics=metrics, cursor=end, reset=reset, lines=history if self.role=="admin" else []), ensure_ascii=False), "application/json")
         self.respond(404, "Страница не найдена")
 
     def do_POST(self):
@@ -315,6 +322,9 @@ class Handler(BaseHTTPRequestHandler):
                 code, cookie = self.server.auth.login(self.client_address[0], form)
             except ValueError:
                 return self.respond(400, "Ошибка формы")
+            if code != 429:
+                record(f"{datetime.now(timezone.utc).isoformat()} • {self.client_address[0]} • " +
+                       ("Вход выполнен" if cookie else "Неудачная попытка входа"))
             if not cookie:
                 return self.login_page(code)
             return self.respond(303, "", cookie=cookie)
@@ -322,6 +332,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(401, "Войдите в панель")
         if self.path == "/logout":
             return self.respond(303, "", cookie="")
+        if self.role != "admin":
+            return self.respond(403,"Требуется администратор.")
+        if re.fullmatch("/revoke/[a-f0-9]{16}", self.path):
+            if not self.server.auth.revoke(self.path.split("/")[-1]):
+                return self.respond(404,"Сессия завершена")
+            record(f"Сессия завершена администратором с {self.client_address[0]}")
+            return self.respond(200,"OK")
+        if self.path in ("/backup", "/check-backup"):
+            try:
+                with actions_lock:
+                    message = admin_tools.backup_now(self.path == "/backup")
+                record(f"{self.client_address[0]} • {message}")
+                return self.respond(200,message)
+            except Exception:
+                return self.respond(503,"Не удалось проверить копию. Проверьте базу и ключ.")
         if self.path == "/settings":
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -355,11 +380,16 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, subprocess.SubprocessError) as error:
             record(f"Ошибка управления процессом: {error}")
             return self.respond(500, "Ошибка управления процессом")
+        record(f"{datetime.now(timezone.utc).isoformat()} • {self.client_address[0]} • {self.path}")
         self.respond(200, "Готово")
 
 
 class PanelServer(ThreadingHTTPServer):
     slots = threading.BoundedSemaphore(32)
+    allowed = set()
+
+    def verify_request(self, request, client_address):
+        return not self.allowed or client_address[0] in self.allowed
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
@@ -417,9 +447,16 @@ def main():
     with server:
         server.closing = False
         server.panel_host = f"{ip}:{PORT}"
-        server.auth = Sessions(password, otp)
+        config = admin_tools.config()
+        addresses = config.get("PANEL_ALLOW") or ""
+        if addresses.strip():
+            server.allowed = {str(ipaddress.IPv4Address(a.strip())) for a in addresses.split(",")} | {ip}
+        moderator = secrets.token_urlsafe(18) if config.get("PANEL_MODERATOR")=="1" and not otp else None
+        server.auth = Sessions(password, otp, moderator)
         server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         def show_login():
+            if moderator:
+                print(f"moderator • {moderator}",flush=True)
             print(f"Адрес: {url}\nПользователь: admin\nПароль: {password}\n"
                   f"Отпечаток сертификата SHA-256: {fingerprint}\n"
                   "Нажмите Enter в этом окне, чтобы снова показать данные входа.", flush=True)
