@@ -1,0 +1,137 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+import threading
+import sqlite3
+import vault
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+
+class Requests:
+    def __init__(self, path: Path, key=None):
+        self.key = key
+        self.path = path
+        self._local = threading.local()
+        self._executor = None
+
+    def _execute(self, method, *args, **kwargs):
+        # This connection is created, used and closed on the same thread.
+        if not hasattr(self._local, "db"):
+            self._local.db = vault.connect(self.path, self.key)
+        return method(*args, **kwargs)
+
+    def _close(self):
+        if hasattr(self._local, "db"):
+            self._local.db.close()
+            del self._local.db
+
+    async def run(self, method, *args, **kwargs):
+        if self._executor is None:
+            raise RuntimeError("Нет активного экземпляра базы")
+        call = partial(self._execute, method, *args, **kwargs)
+        return await asyncio.get_running_loop().run_in_executor(self._executor, call)
+
+    @contextmanager
+    def open(self):
+        if hasattr(self._local, "db"):
+            with self._local.db as db:
+                yield db
+            return
+        with closing(vault.connect(self.path, self.key)) as db, db:
+            yield db
+
+    @contextmanager
+    def instance(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(f"{self.path}.instance", timeout=0)) as lock:
+            try:
+                lock.execute("BEGIN EXCLUSIVE")
+            except sqlite3.OperationalError as error:
+                raise RuntimeError("База уже используется или недоступна.") from error
+            with self.open() as db:
+                db.executescript("""
+                    CREATE TABLE IF NOT EXISTS requests (
+                        id INTEGER PRIMARY KEY,
+                        guild_id INTEGER NOT NULL,
+                        user_id INTEGER NOT NULL,
+                        status TEXT NOT NULL CHECK (status IN (
+                            'awaiting', 'sending', 'pending', 'approving',
+                            'approved', 'rejected', 'cancelled'
+                        )),
+                        source_message_id INTEGER,
+                        channel_id INTEGER,
+                        message_id INTEGER UNIQUE,
+                        moderator_id INTEGER,
+                        reason TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS requests_by_guild_status
+                    ON requests(guild_id, status);
+                    CREATE UNIQUE INDEX IF NOT EXISTS one_active_request
+                    ON requests(guild_id, user_id)
+                    WHERE status IN ('awaiting', 'sending', 'pending', 'approving');
+                """)
+                if "decided_at" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
+                    db.execute("ALTER TABLE requests ADD COLUMN decided_at TEXT")
+                db.execute("""CREATE INDEX IF NOT EXISTS decision_history
+                              ON requests(guild_id, decided_at DESC, id DESC)
+                              WHERE status IN ('approved','rejected')""")
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="requests") as executor:
+                self._executor = executor
+                try:
+                    yield
+                finally:
+                    self._executor = None
+                    executor.submit(self._close).result()
+
+    def start(self, guild_id, user_id):
+        with self.open() as db:
+            db.execute("""
+                INSERT INTO requests (guild_id, user_id, status)
+                VALUES (?, ?, 'awaiting') ON CONFLICT DO NOTHING
+            """, (guild_id, user_id))
+            return self.active(guild_id, user_id, db)
+
+    def active(self, guild_id, user_id, db=None):
+        if db is None:
+            with self.open() as connection:
+                return self.active(guild_id, user_id, connection)
+        return db.execute("""
+            SELECT * FROM requests WHERE guild_id = ? AND user_id = ?
+            AND status IN ('awaiting', 'sending', 'pending', 'approving')
+        """, (guild_id, user_id)).fetchone()
+
+    def by_message(self, guild_id, channel_id, message_id):
+        with self.open() as db:
+            return db.execute("""
+                SELECT * FROM requests
+                WHERE guild_id = ? AND channel_id = ? AND message_id = ?
+            """, (guild_id, channel_id, message_id)).fetchone()
+
+    def change(self, request_id, before, after, *, source_message_id=None,
+               channel_id=None, message_id=None, moderator_id=None, reason=None):
+        with self.open() as db:
+            cursor = db.execute("""
+                UPDATE requests SET status = ?,
+                    source_message_id = COALESCE(?, source_message_id),
+                    channel_id = COALESCE(?, channel_id),
+                    message_id = COALESCE(?, message_id),
+                    moderator_id = ?, reason = ?,
+                    decided_at = CASE WHEN ? IN ('approved','rejected')
+                        THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE decided_at END
+                WHERE id = ? AND status = ?
+            """, (after, source_message_id, channel_id, message_id, moderator_id,
+                  reason, after, request_id, before))
+            return cursor.rowcount == 1
+
+    def interrupted(self, guild_id, status):
+        with self.open() as db:
+            return db.execute("""
+                SELECT * FROM requests WHERE guild_id = ? AND status = ?
+            """, (guild_id, status)).fetchall()
+
+    def interrupted_row(self, request_id):
+        with self.open() as db:
+            return db.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+
+

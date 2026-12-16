@@ -1,0 +1,120 @@
+import json
+import vault
+import logging
+import os
+import re
+import sqlite3
+from collections import deque
+from contextlib import closing
+from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from dotenv import dotenv_values, set_key
+from cryptography.exceptions import InvalidTag
+
+ROOT = Path(__file__).resolve().parent
+FIELDS = ('VERIFY_MODE', 'MAIN_VOICE_CHANNEL_ID', 'WAITING_VOICE_CHANNEL_ID',
+          'REMINDER_VOICE_CHANNEL_ID', 'UPLOAD_LIMIT')
+
+
+def config():
+    return dotenv_values(ROOT / '.env', interpolate=False)
+
+
+def settings():
+    values = config()
+    return {key: values.get(key) or {'VERIFY_MODE': 'self_join', 'UPLOAD_LIMIT': '3'}.get(key, '')
+            for key in FIELDS}
+
+
+def save(values):
+    if not isinstance(values, dict) or set(values) != set(FIELDS):
+        raise ValueError('Неверный набор настроек.')
+    if any(not isinstance(v, str) for v in values.values()):
+        raise ValueError('Ожидались текстовые значения.')
+    mode = values['VERIFY_MODE']
+    if mode not in ('waiting_room', 'self_join'):
+        raise ValueError('Выберите режим проверки.')
+    if values['UPLOAD_LIMIT'] not in ('1', '2', '3', '4', '5'):
+        raise ValueError('Допустимо от 1 до 5 загрузок.')
+    for key in FIELDS[1:4]:
+        value = values[key]
+        if not value and (key == FIELDS[3] or (key == FIELDS[2] and mode == 'self_join')):
+            continue
+        if not re.fullmatch('[1-9][0-9]{0,18}', value) or int(value) >= 2**63:
+            raise ValueError('Проверьте ID голосовых каналов.')
+    if mode == 'waiting_room' and values[FIELDS[1]] == values[FIELDS[2]]:
+        raise ValueError('Выберите разные каналы ожидания и назначения.')
+    path = ROOT / '.env'
+    original = path.read_bytes()
+    with TemporaryDirectory(dir=ROOT) as tmp:
+        staged = Path(tmp) / '.env'
+        staged.write_bytes(original)
+        for key, value in values.items():
+            set_key(str(staged), key, value, quote_mode='never')
+        staged.chmod(0o600)
+        if original != path.read_bytes():
+            raise ValueError('Настройки изменились. Обновите страницу.')
+        staged.replace(path)
+
+
+def decisions():
+    cfg = config()
+    path = ROOT / (cfg.get('DATABASE_PATH') or 'data/verify.sqlite3')
+    if not path.is_file():
+        return []
+    with closing(vault.connect(path, vault.master(ROOT), readonly=True)) as db:
+        date = 'decided_at' if 'decided_at' in {r[1] for r in db.execute('pragma table_info(requests)')} else 'NULL'
+        rows = db.execute(f"""SELECT id, CAST(user_id AS TEXT) AS member,
+            CAST(moderator_id AS TEXT) AS moderator, status, reason, {date} AS stamp
+            FROM requests WHERE guild_id=? AND status IN ('approved','rejected')
+            ORDER BY stamp DESC, id DESC LIMIT 100""", (int(cfg['GUILD_ID']),))
+        return [dict(r) for r in rows]
+
+
+class EventFormatter(logging.Formatter):
+    def format(self, record):
+        text = record.getMessage().splitlines()
+        message = text[0] if text else ''
+        token = os.environ.get('DISCORD_TOKEN', '').strip()
+        if token:
+            message = message.replace(token, '[скрыто]')
+        message = re.sub(r'https?://\S+|[\w.-]{32,}', '[скрыто]', message)
+        text = json.dumps(dict(time=datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+                               level=record.levelname, source=record.name, message=message[:400]),
+                          ensure_ascii=False)
+        key = getattr(self, "key", None)
+        return vault.seal(key, "log", text) if key else text
+
+
+def enable_events():
+    folder = ROOT / 'data'
+    folder.mkdir(mode=0o700, exist_ok=True)
+    sink = RotatingFileHandler(folder / 'events.jsonl', maxBytes=500000, backupCount=2, encoding='utf8')
+    sink.setLevel(logging.WARNING)
+    formatter = EventFormatter()
+    formatter.key = vault.master(ROOT)
+    sink.setFormatter(formatter)
+    logging.getLogger().addHandler(sink)
+
+
+def events():
+    items = deque(maxlen=200)
+    for name in ('events.jsonl.2', 'events.jsonl.1', 'events.jsonl'):
+        try:
+            with (ROOT / 'data' / name).open(encoding='utf8') as stream:
+                items.extend(stream)
+        except FileNotFoundError:
+            continue
+    result = []
+    key = vault.master(ROOT)
+    for line in reversed(items):
+        try:
+            if key:
+                line = vault.unseal(key, "log", line.strip())
+            result.append(json.loads(line))
+        except (ValueError, InvalidTag):
+            continue
+    return result

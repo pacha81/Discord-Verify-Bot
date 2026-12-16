@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Управление ботом</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10151c;color:#edf2f7;font:16px system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:clamp(20px,5vw,64px) 20px}h1{font-size:clamp(30px,5vw,48px);letter-spacing:-.04em;margin:0 0 30px}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}section{background:#19212c;border:1px solid #344154;border-radius:14px;padding:20px;margin-top:20px}button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:10px 17px;background:#91e6c5;color:#102c22;cursor:pointer}button+button{margin-left:6px;background:#e5c3bf;color:#392423}button:disabled{opacity:.4;cursor:default}h2{font-size:20px;margin:0}pre{background:#0e141d;border-radius:8px;padding:16px;height:50vh;overflow:auto;color:#c7d9df;font:14px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}label{font-size:14px}#err{color:#ffb6a6}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-top:16px}
+.tile{padding:15px;border-radius:10px;background:#101821;color:#adc1d1;font-size:14px}
+.tile b{display:block;color:#edf2f7;font-size:23px;margin-top:6px;font-variant-numeric:tabular-nums}
+.tile svg{display:block;width:100%;height:36px;margin-top:10px}
+small,#owner{color:#adc1d1}#backup{color:#91e6c5}pre{height:32vh}
+.bar div,nav{display:flex;flex-wrap:wrap;gap:8px}button+button{margin:0}
+#restart,nav button,#reload{background:#29394b;color:#edf2f7}
+nav{margin:24px 0 12px}nav button[aria-selected=true]{background:#91e6c5;color:#102c22}
+input:not([type=checkbox]),select{display:block;background:#0d151f;color:inherit;border:1px solid #465a70;border-radius:8px;padding:10px;width:100%;margin-top:6px;font:inherit}
+#settings .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));margin-bottom:20px}
+.table{overflow:auto;max-height:440px;margin-top:16px}table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{text-align:left;padding:12px 9px;border-bottom:1px solid #314050;vertical-align:top}
+th{background:#19212c;color:#adc1d1;position:sticky;top:0}td:last-child{overflow-wrap:anywhere;min-width:140px}
+#feedback{color:#91e6c5}#errors{width:auto}#filter{max-width:320px}
+#timings td:not(:first-child),#timings th:not(:first-child){min-width:66px;text-align:right;font-variant-numeric:tabular-nums}
+#timings td:first-child{min-width:180px}#timings td:nth-child(5){color:#91e6c5}
+#timings{margin-bottom:10px}
+</style><main><header><h1>Управление ботом</h1><form method="post" action="/logout"><button>Выйти</button></form></header><section class="bar"><strong id="state">Подключение к панели…</strong><div><button id="start" disabled>Запустить</button><button id="restart" disabled>Перезапустить</button><button id="stop" disabled>Остановить</button></div></section><p id="err" role="alert"></p><small id="owner"></small>
+<section><header><h2>Состояние бота</h2><small>Последние 5 минут</small></header>
+<div class="grid" id="resources"></div></section>
+<section><header><h2>Задержки</h2><small>До 60 минут · мс</small></header>
+<div class="table"><table id="timings"><thead><tr><th>Операция</th><th>Последняя</th><th>Мин.</th><th>Средняя</th><th>p95</th><th>Макс.</th><th>Замеров</th></tr></thead><tbody></tbody></table></div>
+<small>В 95% замеров задержка не превышала p95. Прочерк означает, что данных ещё нет. Gateway измеряется по последнему доступному значению каждые 5 секунд.</small></section>
+<section><header><h2>Заявки</h2><small>За всё время на этом сервере</small></header>
+<div class="grid" id="requests"></div></section>
+<section><header><h2>Последняя резервная копия</h2><span id="backup">—</span></header></section>
+<nav aria-label="Управление"><button data-page="history">Решения</button><button data-page="events">Ошибки и предупреждения</button><button data-page="settings">Настройки</button></nav>
+<section><header><h2 id="heading"></h2><button id="reload">Обновить</button></header>
+<input type="search" id="filter" placeholder="Поиск по ID, причине или сообщению" aria-label="Поиск">
+<select id="errors" aria-label="Уровень"><option value="">Все уровни</option><option>ERROR</option><option>WARNING</option><option>CRITICAL</option></select>
+<div class="table" id="results"></div>
+<form hidden id="settings"><div class="grid">
+<label>Режим проверки<select name="VERIFY_MODE"><option value="self_join">Самостоятельный вход</option><option value="waiting_room">Комната ожидания</option></select></label>
+<label>Основной канал · ID<input required name="MAIN_VOICE_CHANNEL_ID" inputmode="numeric"></label>
+<label>Комната ожидания · ID<input name="WAITING_VOICE_CHANNEL_ID" inputmode="numeric"></label>
+<label>Канал напоминаний · ID<input name="REMINDER_VOICE_CHANNEL_ID" inputmode="numeric"></label>
+<label>Параллельные загрузки<input name="UPLOAD_LIMIT" type="number" min="1" max="5" required></label>
+</div><button>Сохранить</button> <small>Изменения вступят в силу после перезапуска бота.</small></form>
+<p id="feedback" role="status"></p></section><section><header><h2>Журнал панели</h2><label><input id="scroll" type="checkbox" checked> Автопрокрутка</label></header><pre id="log"></pre></section></main>
+<script>
+async function requestPanel(path,opts){
+  const r=await fetch(path,opts);
+  if(r.status===401){location.replace('/');throw Error('Сессия истекла');}
+  return r;
+}
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
+const el = id => document.getElementById(id);
+const series = {cpu:[],ram:[],ping:[]};
+let lastSample, born;
+function tile(group,key,label,graph=false){
+  const box=document.createElement('div');
+  box.className='tile';
+  box.textContent=label;
+  const value=document.createElement('b');
+  value.id=key;value.textContent='—';box.append(value);
+  if(graph)box.insertAdjacentHTML('beforeend','<svg viewBox="0 0 180 36" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="#91e6c5" stroke-width="2"/></svg>');
+  el(group).append(box);
+}
+for(const [key,label] of Object.entries({cpu:'Процессор',ram:'Память',ping:'Discord Ping',uptime:'Время работы'}))
+  tile('resources',key,label,key in series);
+for(const [key,label] of Object.entries({awaiting:'Ждут записи',pending:'На проверке',approved:'Одобрено',rejected:'Отклонено',cancelled:'Отменено'}))
+  tile('requests',key,label);
+const measures={gateway:'Discord Gateway',api:'Discord API',loop:'Цикл событий',db:'База заявок',ack:'Подтверждение команды',verify:'Подача заявки',decide:'Решение модератора',publish_entry:'Публикация кнопки'};
+function showTimings(metrics){
+  const body=el('timings').tBodies[0];
+  body.replaceChildren();
+  for(const [key,label] of Object.entries(measures)){
+    const row=body.insertRow();
+    row.insertCell().textContent=label;
+    for(const column of ['last','low','avg','p95','high','n']){
+      const value=metrics?.[key]?.[column];
+      row.insertCell().textContent=value==null?'—':value.toLocaleString('ru-RU');
+    }
+  }
+}
+function render(m){
+  if(m.updated!==lastSample || !el('timings').tBodies[0].rows.length)showTimings(m.performance);
+  if(born!==m.born){for(const key in series)series[key]=[];born=m.born;}
+  for(const [key,unit] of Object.entries({cpu:' %',ram:' МиБ',ping:' мс'})){
+    el(key).textContent=m[key]==null?'—':m[key]+unit;
+    if(m.updated!==lastSample && m[key]!=null)series[key].push([m.updated,m[key]]);
+    const a=series[key]=series[key].filter(([t])=>t>=m.updated-300);
+    const max=Math.max(1,...a.map(v=>v[1]));
+    el(key).nextElementSibling.firstElementChild.setAttribute('points',a.map(([t,v])=>[180-(m.updated-t)*0.6,34-v/max*32].join(',')).join(' '));
+  }
+  lastSample=m.updated;
+  const minutes=Math.floor((m.updated-m.born)/60);
+  el('uptime').textContent=m.born? Math.floor(minutes/60)+' ч '+minutes%60+' мин':'—';
+  for(const key of ['awaiting','pending','approved','rejected','cancelled'])
+    el(key).textContent=m.counts?(m.counts[key]||0)+(key==='pending'?(m.counts.sending||0)+(m.counts.approving||0):0):'—';
+  el('backup').textContent=m.backup_error?'Ошибка · повтор через 5 минут':m.backup?new Date(m.backup*1000).toLocaleString('ru-RU'):'—';
+  el('backup').style.color=m.backup_error?'#ffb6a6':'';
+}
+let busy = false, generation = 0;
+async function refresh(){
+  if (busy) return;
+  const id = ++generation;
+  const response = await requestPanel('/status', {signal: AbortSignal.timeout(10000)});
+  if (!response.ok) throw Error('Нет связи с панелью.');
+  const data = await response.json();
+  if (generation !== id) return;
+  render(data.metrics);
+  el('owner').textContent=data.managed?(data.external?'Ожидание подтверждения процесса…':'Управление через службу · автозапуск выключен'):data.external?'Бот запущен отдельно. Управление процессом и журнал доступны в его службе или терминале.':'';
+  el('state').textContent = data.metrics.online ? 'Discord подключён' : data.running ? 'Процесс бота запущен' : 'Процесс бота остановлен';
+  el('start').disabled = busy || data.running;
+  el('restart').disabled = el('stop').disabled = busy || data.external || !data.running;
+  const log = el('log'), value = data.lines.join('\n') || 'Записей пока нет.';
+  if(log.textContent !== value){log.textContent=value;if(el('scroll').checked)log.scrollTop=log.scrollHeight;}
+}
+async function poll(){
+  const id = generation + 1;
+  try{await refresh();}catch{if (id === generation) {el('state').textContent='Панель недоступна';el('start').disabled=el('restart').disabled=el('stop').disabled=true;}}
+  setTimeout(poll,1500);
+}
+for(const action of ['start','restart','stop'])el(action).onclick=async()=>{
+  ++generation; busy=true; el('start').disabled=el('restart').disabled=el('stop').disabled=true; el('err').textContent='';
+  try{const r=await requestPanel('/'+action,{method:'POST',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error();}
+  catch{el('err').textContent='Не удалось выполнить действие. Проверьте журнал.';}
+  finally{busy=false; await refresh().catch(()=>{});}
+};
+let page, rows=[], revision=0;
+const form=el('settings');
+const local=t=>t?new Date(t).toLocaleString('ru-RU'):'—';
+function draw(){
+  const history=page==='history';
+  const table=document.createElement('table');
+  const add=(values,tag)=>{
+    const row=table.insertRow();
+    for(const v of values){const cell=document.createElement(tag);cell.textContent=v||'—';row.append(cell);}
+  };
+  add(history?['Заявка','Когда','Участник','Модератор','Решение','Причина']:['Когда','Уровень','Источник','Сообщение'],'th');
+  for(const item of rows){
+    if(!history && el('errors').value && item.level!==el('errors').value) continue;
+    const cells=history?[item.id,local(item.stamp),item.member,item.moderator,item.status==='approved'?'Одобрено':'Отклонено',item.reason]:[local(item.time),item.level,item.source,item.message];
+    if(cells.join(' ').toLowerCase().includes(el('filter').value.toLowerCase()))add(cells,'td');
+  }
+  el('results').replaceChildren(table.rows.length>1?table:'Нет записей');
+}
+async function loadPage(key){
+  const rev=++revision;
+  page=key;rows=[];
+  for(const b of document.querySelectorAll('[data-page]')) b.setAttribute('aria-selected',b.dataset.page===key);
+  el('heading').textContent={history:'Решения · до 100 записей',events:'Журнал бота · до 200 событий',settings:'Настройки бота'}[key];
+  form.hidden=true;el('results').replaceChildren();el('filter').hidden=key==='settings';el('errors').hidden=key!=='events';
+  el('filter').value='';el('feedback').textContent='Загрузка…';
+  try{
+    const r=await requestPanel('/'+key,{signal:AbortSignal.timeout(8000)});
+    if(!r.ok)throw Error();
+    const data=await r.json();
+    if(rev!==revision)return;
+    el('feedback').textContent='';
+    if(key==='settings'){
+      for(const [name,value] of Object.entries(data))form.elements.namedItem(name).value=value;
+      form.hidden=false;
+    }else{rows=data;draw();}
+  }catch{if(rev===revision)el('feedback').textContent='Не удалось загрузить данные.';}
+}
+for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>loadPage(b.dataset.page);
+el('reload').onclick=()=>loadPage(page);
+el('filter').oninput=el('errors').onchange=draw;
+form.onsubmit=async e=>{
+  e.preventDefault();
+  const rev=revision;
+  try{
+    const r=await requestPanel('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form))),signal:AbortSignal.timeout(8000)});
+    const text=await r.text();
+    if(rev===revision)el('feedback').textContent=text;
+  }catch{if(rev===revision)el('feedback').textContent='Не удалось сохранить настройки.';}
+};
+loadPage('history');
+poll();
+</script></html>

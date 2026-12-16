@@ -1,0 +1,15 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход · Управление ботом</title>
+<style>body{font:16px system-ui;background:#10151c;color:#edf2f7;display:grid;place-items:center;min-height:95vh;margin:0}
+form{width:min(80vw,355px);background:#19212c;padding:28px;border:1px solid #344154;border-radius:18px}
+h1{font-size:26px;margin:0}p{color:#b3c5d8;line-height:1.5}input,button{display:block;box-sizing:border-box;width:100%;border-radius:9px;padding:12px;font:inherit;margin:6px 0 18px}
+input{border:1px solid #41546b;background:#10151c;color:white}button{background:#91e6c5;color:#102c22;font-weight:700;border:none;cursor:pointer;margin-bottom:0}
+[role=alert]{color:#ffb6a6}</style>
+<form method="post" action="/login"><h1>Управление ботом</h1>
+<p>Пароль показан в терминале на компьютере с панелью.</p>
+<p role="alert">MESSAGE</p>
+<label>Пользователь<input name="username" value="admin" required autocomplete="username"></label>
+<label>Пароль<input type="password" name="password" required autocomplete="current-password" autofocus></label>
+<div OTPHIDDEN><label>Код из приложения<input name="otp" autocomplete="one-time-code" pattern="[0-9]{6}" inputmode="numeric"></label></div>
+<button>Войти</button></form></html>

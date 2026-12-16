@@ -1,0 +1,51 @@
+import logging
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import admin_tools as admin
+import panel
+from storage import Requests
+
+
+class AdminTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(admin, 'ROOT', self.root))
+        (self.root / '.env').write_text('DISCORD_TOKEN=example\nGUILD_ID=1\nDATABASE_PATH=db\nMAIN_VOICE_CHANNEL_ID=4\n')
+
+    def test_settings(self):
+        values = admin.settings()
+        self.assertNotIn('DISCORD_TOKEN', values)
+        admin.save(dict(values, VERIFY_MODE='waiting_room', WAITING_VOICE_CHANNEL_ID='9'))
+        self.assertEqual(admin.config()['DISCORD_TOKEN'], 'example')
+        self.assertEqual(admin.settings()['WAITING_VOICE_CHANNEL_ID'], '9')
+
+    def test_invalid(self):
+        for invalid in (dict(UPLOAD_LIMIT='6'), dict(DISCORD_TOKEN='bad'),
+                        dict(VERIFY_MODE='waiting_room', WAITING_VOICE_CHANNEL_ID='4')):
+            with self.assertRaises(ValueError):
+                admin.save(dict(admin.settings(), **invalid))
+        self.assertEqual(admin.config()['DISCORD_TOKEN'], 'example')
+
+    def test_history(self):
+        store = Requests(self.root / 'db')
+        with store.instance():
+            for guild in [1, 2]:
+                key = store.start(guild, 123456789012345678)['id']
+                store.change(key, 'awaiting', 'rejected', moderator_id=5, reason='test')
+            row, = admin.decisions()
+            self.assertEqual(row['member'], '123456789012345678')
+            self.assertTrue(row['stamp'])
+
+    def test_events(self):
+        with patch.dict(os.environ, DISCORD_TOKEN='example'):
+            event = logging.makeLogRecord(dict(msg='example https://test.invalid/file'))
+            self.assertNotIn('example', admin.EventFormatter().format(event))
+
+    def test_restart(self):
+        with patch.object(panel,'service_state',return_value=10), patch.object(panel,'read_status',return_value={'pid':10}), patch('panel.subprocess.run') as run:
+            panel.restart()
+            self.assertEqual(run.call_args.args[0], ['systemctl','--user','restart','verify-bot.service'])
