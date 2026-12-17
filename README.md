@@ -2,7 +2,7 @@
 
 # Discord Verify Bot
 
-[![Версия 3.4](https://img.shields.io/badge/version-v3.4-5865F2)](CHANGELOG.md)
+[![Версия 3.5](https://img.shields.io/badge/version-v3.5-5865F2)](CHANGELOG.md)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-31210/)
 [![Тесты Windows и Linux](https://github.com/pacha81/Discord-Verify-Bot/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/pacha81/Discord-Verify-Bot/actions/workflows/tests.yml)
 
@@ -29,7 +29,7 @@
 Понадобятся Windows x64, Python 3.12 x64 и права на управление сервером Discord. В ZIP входят исходники и сценарии запуска. При первой установке нужен интернет для загрузки библиотек.
 
 1. [Создайте приложение Discord](https://discord.com/developers/applications). Добавьте бота на сервер, создайте роли и закройте канал заявок от обычных участников. [Пошаговая настройка прав](docs/SETUP.md)
-2. Распакуйте **bot-3.4-win10.zip** в отдельную папку с правом записи.
+2. Распакуйте **bot-3.5-win10.zip** в отдельную папку с правом записи.
 3. Запустите **`1-install.bat`**. При первой установке откроется Блокнот. Заполните `.env` по [таблице настроек](docs/SETUP.md) и сохраните без расширения `.txt`.
 4. Запустите **`2-start.bat`**. Сравните отпечаток сертификата с указанным в терминале. Войдите в панель как `admin` с временным паролем из этого же окна и нажмите **Запустить**. Оставьте терминал открытым.
 5. Запустите **`3-export-key.bat`**. Сохраните файл восстановления отдельно от базы и запомните парольную фразу.

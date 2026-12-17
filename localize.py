@@ -1,5 +1,8 @@
 """Translate static UI literals only. Never rewrite user-submitted content."""
 TEXT = {
+'Обзор ↑':'Overview ↑','Настроить виджеты':'Choose widgets',
+'Сверка заявок задерживается более 3 минут':'Reconciliation overdue by over 3 minutes',
+'Ошибка резервного копирования':'Backup failed','перезапусков':'restarts',
 'Проверьте data/servers.json и обновите страницу.':'Check data/servers.json and reload the page.',
 'Проверить систему':'Run checks','Проверить GitHub':'Check GitHub',
 'Создать копию':'Back up','Проверить копию':'Verify backup','Завершить':'Revoke','Простой, с':'Idle, s','Доступ':'Role','Сессия':'Session',
