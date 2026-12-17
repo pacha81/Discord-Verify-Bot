@@ -1,3 +1,4 @@
+import resilience
 import admission
 import time
 import asyncio
@@ -714,6 +715,8 @@ class VerifyBot(ServerRuntime, discord.Client):
         self.store = store
         self.tree = app_commands.CommandTree(self)
         self.tree.error(self.interaction_error)
+        self.failures = {}
+        self.last_sweep = None
         self.servers = {cfg.guild:self}
         self.shared_uploads = asyncio.Semaphore(5)
         self.dm_limit = admission.BurstLimit(10, 60)
@@ -734,17 +737,26 @@ class VerifyBot(ServerRuntime, discord.Client):
                 if len(self.servers) == 1:
                     raise
                 log.exception("Ошибка синхронизации команд сервера %s",worker.cfg.guild)
-        self.health_task = asyncio.create_task(self.check_health())
-        self.retry_task = asyncio.create_task(self.maintenance())
-        self.monitor_task = asyncio.create_task(monitor(self))
-        self.lag_task = asyncio.create_task(self.performance.watch_loop())
+        resilience.install_shutdown(self)
+        self.last_sweep = time.monotonic()
+        self.background = [
+            asyncio.create_task(resilience.supervise(name, factory, self.failures), name=name)
+            for name, factory in (
+                ("health", self.check_health), ("maintenance", self.maintenance),
+                ("metrics", lambda: monitor(self)), ("loop", self.performance.watch_loop)
+            )
+        ]
 
     async def close(self):
-        tasks = [getattr(self, name, None) for name in ("lag_task", "monitor_task", "retry_task", "health_task")]
+        tasks = getattr(self, "background", [])
         for task in tasks:
-            if task:
-                task.cancel()
-        await asyncio.gather(*(t for t in tasks if t), return_exceptions=True)
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for worker in self.servers.values():
+            worker.started = False
+        deadline = time.monotonic() + 5
+        while any(w.uploading or w.approving for w in self.servers.values()) and time.monotonic() < deadline:
+            await asyncio.sleep(.1)
         await super().close()
 
     async def on_guild_available(self, guild):
@@ -780,6 +792,7 @@ class VerifyBot(ServerRuntime, discord.Client):
             await asyncio.sleep(60)
             if self.is_ready():
                 await self.each_server(ServerRuntime.sweep)
+                self.last_sweep = time.monotonic()
 
     async def on_ready(self):
         await self.each_server(ServerRuntime.reconcile)

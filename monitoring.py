@@ -100,6 +100,9 @@ async def monitor(client):
             latency = client.latency
             if client.is_ready():
                 client.performance.add("gateway", latency)
+            data["restarts"] = dict(client.failures)
+            data["sweep_late"] = bool(client.is_ready() and client.last_sweep is not None
+                                      and time.monotonic() - client.last_sweep > 180)
             data["performance"] = client.performance.snapshot()
             data.update(updated=time.time(), cpu=process.cpu_percent(),
                         ram=round(process.memory_info().rss / 1048576, 1),

@@ -199,9 +199,9 @@ def start():
     if reader:
         reader.join()
     process = subprocess.Popen(
-        [sys.executable, "-u", str(ROOT / "bot.py")], cwd=ROOT,
+        [sys.executable, "-u", str(ROOT / "bot.py"), "--panel-child"], cwd=ROOT,
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace",
     )
     record(f"Запущен процесс бота, PID {process.pid}.")
@@ -211,9 +211,13 @@ def start():
 
 def stop():
     if process and process.poll() is None:
-        process.terminate()
         try:
-            process.wait(timeout=5)
+            process.stdin.write("stop\n")
+            process.stdin.close()
+        except (OSError, ValueError):
+            process.terminate()
+        try:
+            process.wait(timeout=9)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()

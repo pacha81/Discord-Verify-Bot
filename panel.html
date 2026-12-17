@@ -130,6 +130,9 @@ function showTimings(metrics){
 }
 function render(m){
   const warnings=[];
+  if(m.sweep_late)warnings.push('Сверка заявок задерживается более 3 минут');
+  if(m.backup_error)warnings.push('Ошибка резервного копирования');
+  for(const [job,n] of Object.entries(m.restarts||{})) warnings.push(job+' · перезапусков '+n);
   if(m.cpu>80)warnings.push('CPU > 80%');
   for(const [key,ms] of Object.entries({loop:100,db:100,ack:2000,api:2000})){
     const entry=m.performance?.[key];

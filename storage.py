@@ -50,6 +50,8 @@ class Requests:
             except sqlite3.OperationalError as error:
                 raise RuntimeError("База уже используется или недоступна.") from error
             with self.open() as db:
+                if [r[0] for r in db.execute("PRAGMA integrity_check")] != ["ok"]:
+                    raise RuntimeError("База не прошла проверку целостности.")
                 db.executescript("""
                     CREATE TABLE IF NOT EXISTS verification_blocks (
                         guild INTEGER NOT NULL, user INTEGER NOT NULL, expires INTEGER NOT NULL,
