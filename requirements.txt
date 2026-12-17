@@ -1,7 +1,7 @@
 discord.py==2.7.1
 python-dotenv>=1.0,<2
 cryptography>=42
-psutil>=6,<8
+psutil>=7.2.2,<8
 sqlcipher3==0.6.5
 pyotp>=2.9,<3
 pywin32>=306; sys_platform == "win32"
