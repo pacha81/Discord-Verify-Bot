@@ -420,6 +420,16 @@ class ServerRuntime:
         finally:
             self.uploading.discard(request_id)
 
+    async def upload_checks(self, guild, user_id):
+        channel, member = await asyncio.gather(
+            self.review_channel(guild), self.member(guild, user_id), return_exceptions=True
+        )
+        for result in (channel, member):
+            if isinstance(result, BaseException):
+                raise result
+        return channel, member
+
+    @timed_command("upload")
     async def upload_recording(self, message, guild, row):
         attachment = message.attachments[0]
         request_id = row["id"]
@@ -427,8 +437,7 @@ class ServerRuntime:
             await self.dm(message.author, "Запись слишком большая. Отправьте более короткую.")
             return
         try:
-            channel = await self.review_channel(guild)
-            member = await self.member(guild, message.author.id)
+            channel, member = await self.upload_checks(guild, message.author.id)
             if member is None or not member.get_role(self.cfg.required):
                 if await self.db_call(self.store.change, request_id, "awaiting", "cancelled"):
                     await self.dm(message.author, "Нужная роль недоступна. Когда её вернут, повторите /verify.")
@@ -444,8 +453,7 @@ class ServerRuntime:
         try:
             with io.BytesIO(await attachment.read()) as audio:
                 # Звуковое вложение публикуется только в проверенном канале.
-                channel = await self.review_channel(guild)
-                member = await self.member(guild, message.author.id)
+                channel, member = await self.upload_checks(guild, message.author.id)
                 if member is None or not member.get_role(self.cfg.required):
                     await self.db_call(self.store.change, request_id, "sending", "cancelled")
                     await self.dm(message.author, "Нужная роль недоступна. Когда её вернут, повторите /verify.")

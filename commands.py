@@ -17,6 +17,9 @@ def register(client):
 
 def callback(client, name):
     async def execute(interaction: discord.Interaction):
+        await client.performance.timed(name, respond(interaction))
+
+    async def respond(interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
         result = await answer(client, interaction, name)
         await interaction.followup.send(result, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())

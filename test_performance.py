@@ -66,3 +66,25 @@ class Diagnostics(unittest.IsolatedAsyncioTestCase):
                                          for status in ('approved','rejected')))
         self.assertEqual(sum(choices),1)
         self.assertIsNone(await self.store.run(self.store.active,1,9))
+
+    async def test_upload_checks_overlap_and_fail_closed(self):
+        member_started = asyncio.Event()
+
+        async def channel(guild):
+            await asyncio.wait_for(member_started.wait(), 1)
+            raise ValueError("closed")
+
+        async def member(*args):
+            member_started.set()
+            return self.member
+
+        self.bot.review_channel = channel
+        self.bot.member = member
+        with self.assertRaisesRegex(ValueError, "closed"):
+            await self.bot.upload_checks(Mock(), 9)
+
+    async def test_command_metric(self):
+        import commands
+        self.interaction.guild_id = 1
+        await commands.callback(self.bot, 'version')(self.interaction)
+        self.assertEqual(self.bot.performance.snapshot()['version']['n'], 1)

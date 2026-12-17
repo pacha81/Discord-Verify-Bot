@@ -115,7 +115,7 @@ for(const [key,label] of Object.entries({cpu:'Процессор',ram:'Памя�
   tile('resources',key,label,key in series);
 for(const [key,label] of Object.entries({awaiting:'Ждут записи',pending:'На проверке',approved:'Одобрено',rejected:'Отклонено',cancelled:'Отменено'}))
   tile('requests',key,label);
-const measures={gateway:'Discord Gateway',api:'Discord API',loop:'Цикл событий',db:'База заявок',ack:'Подтверждение команды',verify:'Подача заявки',decide:'Решение модератора',publish_entry:'Публикация кнопки'};
+const measures={upload:'Upload',...Object.fromEntries(['status','cancel','queue','stats','history','health','help','version'].map(k=>[k,'/'+k])),gateway:'Discord Gateway',api:'Discord API',loop:'Цикл событий',db:'База заявок',ack:'Подтверждение команды',verify:'Подача заявки',decide:'Решение модератора',publish_entry:'Публикация кнопки'};
 function showTimings(metrics){
   const body=el('timings').tBodies[0];
   body.replaceChildren();
