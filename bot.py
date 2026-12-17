@@ -1,3 +1,4 @@
+import moderation
 import resilience
 import admission
 import time
@@ -155,6 +156,7 @@ class ServerRuntime:
         )(self.publish_entry)
         commands.register(self)
         admission.register(self)
+        moderation.register(self)
         self.min_account = max(0, int(self.option("MIN_ACCOUNT_DAYS") or 0))
         self.min_server = max(0, int(self.option("MIN_SERVER_MINUTES") or 0))
         self.attempts = admission.BurstLimit(5, 300)
@@ -553,7 +555,7 @@ class ServerRuntime:
                 notice = f"«{guild.name}» • " + notice
             if rejection:
                 notice += f"\nПричина: {rejection}"
-            notice += "\nДля новой заявки используйте /verify."
+            notice += "\nДля новой заявки используйте /verify. Для пересмотра отказа — /appeal."
             try:
                 recipient = await self.fetch_user(row["user_id"])
             except discord.HTTPException:

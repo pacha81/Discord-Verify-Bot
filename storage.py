@@ -80,7 +80,10 @@ class Requests:
                 if "decided_at" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
                     db.execute("ALTER TABLE requests ADD COLUMN decided_at TEXT")
                 columns = {r[1] for r in db.execute("PRAGMA table_info(requests)")}
-                for field in ("created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
+                for field in ("note", "appeal"):
+                    if field not in columns:
+                        db.execute(f"ALTER TABLE requests ADD COLUMN {field} TEXT")
+                for field in ("note_actor", "resolved_by", "created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} INTEGER")
                 db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS prompt_route ON requests(prompt_id)
@@ -235,3 +238,31 @@ class Requests:
             row = db.execute("""SELECT expires FROM verification_blocks
                                 WHERE guild=? AND user=? AND expires>unixepoch()""", (guild,user)).fetchone()
             return row[0] if row else None
+
+    def note(self, guild, key, actor, text):
+        with self.open() as db:
+            return db.execute("UPDATE requests SET note=?,note_actor=? WHERE guild_id=? AND id=?",
+                              (text, actor, guild, key)).rowcount == 1
+
+    def cases(self, guild, user):
+        with self.open() as db:
+            return db.execute("""SELECT id,status,note FROM requests WHERE guild_id=? AND user_id=?
+                                 ORDER BY id DESC LIMIT 5""", (guild, user)).fetchall()
+
+    def appeal(self, guild, user, text):
+        with self.open() as db:
+            row = db.execute("""UPDATE requests SET appeal=? WHERE guild_id=? AND user_id=?
+                AND status='rejected' AND appeal IS NULL AND id=(
+                    SELECT max(id) FROM requests WHERE guild_id=? AND user_id=?)
+                RETURNING id""", (text, guild, user, guild, user)).fetchone()
+            return row[0] if row else None
+
+    def appeals(self, guild):
+        with self.open() as db:
+            return db.execute("""SELECT id,user_id,appeal FROM requests WHERE guild_id=?
+                AND appeal IS NOT NULL AND resolved_by IS NULL ORDER BY id LIMIT 3""", (guild,)).fetchall()
+
+    def resolve(self, guild, key, actor):
+        with self.open() as db:
+            return db.execute("""UPDATE requests SET resolved_by=? WHERE guild_id=? AND id=?
+                AND appeal IS NOT NULL AND resolved_by IS NULL""", (actor,guild,key)).rowcount == 1

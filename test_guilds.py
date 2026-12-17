@@ -29,7 +29,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     def test_commands_and_buttons(self):
         for server in self.client.servers.values():
             commands = self.client.tree.get_commands(guild=server.configured_guild)
-            self.assertEqual(len(commands), 11)
+            self.assertEqual(len(commands), 15)
             self.assertIs(self.client.route(Mock(guild_id=server.cfg.guild)), server)
         self.assertIsNot(self.client.verifying, self.other.verifying)
         self.assertIs(self.client.shared_uploads, self.other.shared_uploads)
@@ -77,3 +77,25 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.path.write_text(json.dumps([row]))
             with self.assertRaises(ValueError):
                 guilds.extras(1, self.root)
+
+    def test_appeal_and_private_note(self):
+        key = self.db.start(1, 7)['id']
+        self.assertIsNone(self.db.appeal(1, 7, 'before'))
+        self.db.change(key, 'awaiting', 'rejected')
+        self.assertFalse(self.db.note(11, key, 14, 'other server'))
+        self.assertTrue(self.db.note(1, key, 4, 'internal'))
+        self.assertEqual(self.db.cases(1, 7)[0][2], 'internal')
+        self.assertIsNone(self.db.appeal(1, 8, 'wrong user'))
+        self.assertEqual(self.db.appeal(1, 7, 'review'), key)
+        self.assertFalse(self.db.appeals(11))
+        self.assertFalse(self.db.resolve(11, key, 14))
+        self.assertTrue(self.db.resolve(1, key, 4))
+        self.assertFalse(self.db.appeals(1))
+        self.assertIsNone(self.db.appeal(1, 7, 'duplicate'))
+
+    async def test_private_history_cannot_be_read_without_role(self):
+        it = Mock(guild_id=11, response=AsyncMock(), followup=AsyncMock())
+        self.other.member = AsyncMock(return_value=None)
+        cmd = self.client.tree.get_command('case_history', guild=self.other.configured_guild)
+        await cmd.callback(it, Mock(id=7))
+        it.followup.send.assert_awaited_once_with("Нужна роль модератора.", ephemeral=True)
