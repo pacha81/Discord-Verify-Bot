@@ -53,6 +53,7 @@ def local():
     check('HTTPS',tls)
     check('База',database)
     check('Копия',lambda: admin_tools.backup_now(False))
+    check('Свободное место', lambda: str(support_report()['free_mib'])+' MiB')
     rows.append(['Discord','Онлайн' if monitoring.read_status().get('online') else 'Нет подключения'])
     report=DATA/'health.json'
     if report.exists() and 0 <= time.time()-report.stat().st_mtime < 150:
@@ -89,3 +90,25 @@ async def permissions(client):
             good=rights.view_channel and (not cfg.waiting or rights.connect and rights.move_members)
         rows.append([label,'OK' if good else 'Проверьте права'])
     return rows
+
+
+def support_report():
+    """Build an allowlisted report. Never copy log lines, paths or Discord names."""
+    import platform
+    import shutil
+    import monitoring
+    status = monitoring.read_status()
+    result = {
+        "version": (ROOT/'VERSION').read_text().strip(),
+        "python": platform.python_version(),
+        "platform": platform.system(),
+        "free_mib": shutil.disk_usage(DATA).free // 1048576,
+        "connected": bool(status.get("online")),
+        "backup_error": bool(status.get("backup_error")),
+        "maintenance_late": bool(status.get("sweep_late")),
+    }
+    for metric in ("gateway", "api", "loop", "db"):
+        value = status.get("performance", {}).get(metric, {}).get("p95")
+        if type(value) in (int,float):
+            result[metric+"_p95_ms"] = value
+    return result

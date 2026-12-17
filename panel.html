@@ -71,7 +71,7 @@ nav a{border-bottom:1px solid var(--line)}
 <section id="counts"><header><h2>Заявки</h2><small>За всё время на этом сервере</small></header>
 <div class="grid" id="requests"></div></section>
 <section id="snapshots"><header><h2>Последняя резервная копия</h2><span id="backup">—</span><div id="backupActions"><button id="backupNow">Создать копию</button><button id="checkBackup">Проверить копию</button></div></header></section>
-<section id="health"><header><h2>Диагностика</h2><div><button id="diagnose">Проверить систему</button> <button id="latest">Проверить GitHub</button></div></header>
+<section id="health"><header><h2>Диагностика</h2><div><button id="diagnose">Проверить систему</button> <button id="support">Скачать отчёт</button> <button id="latest">Проверить GitHub</button></div></header>
 <p id="healthOutput" role="status"></p><a href="https://github.com/pacha81/Discord-Verify-Bot/releases" rel="noopener noreferrer" target="_blank">GitHub Releases ↗</a></section>
 
 <section id="workspace"><header><h2 id="heading"></h2><button id="reload">Обновить</button></header>
@@ -133,6 +133,17 @@ for(const [id,path] of [['diagnose','/diagnostics'],['latest','/latest']]){
     finally{el(id).disabled=false;}
   };
 }
+el('support').onclick=async()=>{
+  try{
+    const r=await requestPanel('/support',{signal:AbortSignal.timeout(8000)});
+    if(!r.ok)throw Error();
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(await r.json(),null,2)],{type:'application/json'}));
+    a.download='verify-diagnostics.json';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }catch{el('healthOutput').textContent='Отчёт недоступен. Перезапустите панель.';}
+};
 let cursor=-1,logs=[],active=false;
 for(const key of ['pointerdown','keydown','wheel'])document.addEventListener(key,()=>active=true);
 for(const [key,path] of [['backupNow','/backup'],['checkBackup','/check-backup']]){

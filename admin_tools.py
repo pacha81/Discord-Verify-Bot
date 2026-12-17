@@ -243,8 +243,19 @@ def backup_now(create):
     copies = sorted(folder.glob('snapshot-????????T??????Z.sqlite3'))
     if not copies:
         return 'Копий пока нет.'
-    with closing(vault.connect(copies[-1],key,readonly=True)) as con:
-        vault.verify(con)
+    if create:
+        with closing(vault.connect(copies[-1],key,readonly=True)) as con:
+            vault.verify(con)
+    else:
+        import shutil
+        with TemporaryDirectory(dir=folder) as tmp:
+            restored = Path(tmp) / 'restore.sqlite3'
+            shutil.copyfile(copies[-1], restored)
+            with closing(vault.connect(restored,key)) as con:
+                vault.verify(con)
+                con.execute("BEGIN IMMEDIATE")
+                con.execute("CREATE TABLE restore_probe_39 (id INTEGER)")
+                con.rollback()
     return 'Копия проверена • '+copies[-1].name
 
 

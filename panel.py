@@ -289,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403,"Требуется администратор.")
         if self.path == "/sessions":
             return self.respond(200,json.dumps(self.server.auth.overview()),"application/json")
-        read = {"/guilds": admin_tools.servers,
+        read = {"/support": diagnostics.support_report, "/guilds": admin_tools.servers,
                 "/settings": lambda: admin_tools.settings(guild),
                 "/previous": lambda: admin_tools.previous(guild),
                 "/history": lambda: admin_tools.decisions(guild),

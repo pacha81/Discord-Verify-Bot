@@ -81,3 +81,29 @@ class SettingsRestoreTests(unittest.TestCase):
                 admin.save(dict(old,HELP_TEXT=value))
         admin.save(admin.previous())
         self.assertEqual(admin.settings(),old)
+
+class SupportTests(unittest.TestCase):
+    def test_export_allowlist(self):
+        import diagnostics
+        import json
+        with patch('diagnostics.DATA',Path.cwd()), patch('monitoring.read_status',return_value={
+                'guild_counts':{'private':{}},'logs':['private'],
+                'performance':{'api':{'p95':30},'gateway':{'p95':'private'}}}):
+            data = diagnostics.support_report()
+            self.assertEqual(data['api_p95_ms'],30)
+            self.assertNotIn('private',json.dumps(data))
+
+    def test_restore_without_overwriting_active_database(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(admin,'ROOT',root))
+        self.enterContext(patch('admin_tools.vault.master',return_value=b'x'*32))
+        (root/'.env').write_text('GUILD_ID=1\nDATABASE_PATH=db\n')
+        store = Requests(root/'db',b'x'*32)
+        with store.instance():
+            store.start(1,7)
+            admin.backup_now(True)
+            store.start(1,8)
+            before=(root/'db').read_bytes()
+            admin.backup_now(False)
+            self.assertEqual(before,(root/'db').read_bytes())
+            self.assertFalse(list(root.rglob('restore.sqlite3')))
