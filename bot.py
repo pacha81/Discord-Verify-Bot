@@ -1,3 +1,4 @@
+import stability
 import undo
 import discord_catalog
 import resilience
@@ -43,6 +44,8 @@ class VerifyBot(ServerRuntime, discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.tree.error(self.interaction_error)
         self.failures = {}
+        self.disconnects = 0
+        self.error_counter = stability.ErrorCounter()
         self.last_sweep = None
         self.servers = {cfg.guild:self}
         self.shared_uploads = asyncio.Semaphore(5)
@@ -65,6 +68,7 @@ class VerifyBot(ServerRuntime, discord.Client):
                 if len(self.servers) == 1:
                     raise
                 log.exception("Ошибка синхронизации команд сервера %s",worker.cfg.guild)
+        logging.getLogger().addHandler(self.error_counter)
         resilience.install_shutdown(self)
         self.last_sweep = time.monotonic()
         self.background = [
@@ -85,6 +89,7 @@ class VerifyBot(ServerRuntime, discord.Client):
         deadline = time.monotonic() + 5
         while any(w.uploading or w.approving for w in self.servers.values()) and time.monotonic() < deadline:
             await asyncio.sleep(.1)
+        logging.getLogger().removeHandler(self.error_counter)
         await super().close()
 
     async def on_guild_available(self, guild):
@@ -122,6 +127,9 @@ class VerifyBot(ServerRuntime, discord.Client):
             if self.is_ready():
                 await self.each_server(ServerRuntime.sweep)
                 self.last_sweep = time.monotonic()
+
+    async def on_disconnect(self):
+        self.disconnects += 1
 
     async def on_ready(self):
         await self.each_server(ServerRuntime.reconcile)

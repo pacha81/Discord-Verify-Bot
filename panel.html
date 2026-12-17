@@ -72,6 +72,8 @@ nav a{border-bottom:1px solid var(--line)}
 <div class="grid" id="requests"></div></section>
 <section id="snapshots"><header><h2>Последняя резервная копия</h2><span id="backup">—</span><div id="backupActions"><button id="backupNow">Создать копию</button><button id="checkBackup">Проверить копию</button></div></header></section>
 <section id="health"><header><h2>Диагностика</h2><div><button id="diagnose">Проверить систему</button> <button id="support">Скачать отчёт</button> <button id="latest">Проверить GitHub</button></div></header>
+<p><button id="stability">Стабильность за 7 дней</button> <button id="downloadStats" hidden>Скачать JSON</button></p>
+<div class="table" id="stabilityOutput" role="status"></div>
 <p id="healthOutput" role="status"></p><a href="https://github.com/pacha81/Discord-Verify-Bot/releases" rel="noopener noreferrer" target="_blank">GitHub Releases ↗</a></section>
 
 <section id="workspace"><header><h2 id="heading"></h2><button id="reload">Обновить</button></header>
@@ -138,6 +140,34 @@ for(const [id,path] of [['diagnose','/diagnostics'],['latest','/latest']]){
     finally{el(id).disabled=false;}
   };
 }
+el('stability').onclick=async()=>{
+  const out=el('stabilityOutput'),download=el('downloadStats');
+  download.hidden=true;
+  out.textContent='Загрузка…';
+  try{
+    const response=await requestPanel('/stability',{signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw Error();
+    const stats=await response.json();
+    if(!stats.length){out.textContent='Пока нет замеров.';return;}
+    const table=document.createElement('table');
+    const add=(values,tag)=>{
+      const tr=table.insertRow();
+      for(const v of values){
+        const cell=document.createElement(tag);
+        cell.textContent=v??'—';tr.append(cell);
+      }
+    };
+    add(['Часы','Замеры','Онлайн','Нет данных','CPU max %','RAM max MiB','Gateway max ms','Разрывы','Ошибки','Зависшие заявки max'],'th');
+    for(const r of stats)add([r.hours,r.samples,r.online,r.missing,r.cpu_max,r.ram_max,r.gateway_max,r.disconnects,r.errors,r.stuck_max],'td');
+    out.replaceChildren(table);
+    download.hidden=false;
+    download.onclick=()=>{
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(stats,null,2)],{type:'application/json'}));
+      a.download='verify-stability.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    };
+  }catch{out.textContent='Отчёт недоступен.';}
+};
 el('support').onclick=async()=>{
   try{
     const r=await requestPanel('/support',{signal:AbortSignal.timeout(8000)});

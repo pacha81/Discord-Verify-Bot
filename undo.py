@@ -5,7 +5,7 @@ import discord
 
 from discord_views import Review
 
-log = logging.getLogger("verify")
+log = logging.getLogger("verify.undo")
 
 
 def snapshot(member, cfg):

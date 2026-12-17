@@ -1,5 +1,7 @@
 """Translate static UI literals only. Never rewrite user-submitted content."""
 TEXT = {
+'Стабильность за 7 дней':'7-day stability','Скачать JSON':'Download JSON','Пока нет замеров.':'No samples yet.',
+'Зависшие заявки max':'Stuck requests max','Нет данных':'No data','Разрывы':'Disconnects','Часы':'Hours','Замеры':'Samples',
 'Роль до проверки':'Initial role','Роль после проверки':'Verified role','Роль модератора':'Moderator role',
 'Канал проверки':'Review channel','Проверить права':'Check permissions','Выберите из списка':'Choose an option',
 'Не выбран':'None','Недоступно · ':'Unavailable · ','Получаем список из Discord…':'Loading Discord options…',

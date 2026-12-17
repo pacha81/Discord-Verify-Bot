@@ -53,6 +53,9 @@ class Requests:
                 if [r[0] for r in db.execute("PRAGMA integrity_check")] != ["ok"]:
                     raise RuntimeError("База не прошла проверку целостности.")
                 db.executescript("""
+                    CREATE TABLE IF NOT EXISTS stability (
+                        stamp INTEGER PRIMARY KEY, body TEXT NOT NULL
+                    );
                     CREATE TABLE IF NOT EXISTS verification_blocks (
                         guild INTEGER NOT NULL, user INTEGER NOT NULL, expires INTEGER NOT NULL,
                         reason TEXT NOT NULL, actor INTEGER NOT NULL, PRIMARY KEY(guild,user)

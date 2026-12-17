@@ -1,3 +1,4 @@
+import stability
 import discord_catalog
 """Локальная панель управления одним процессом бота."""
 import accounts
@@ -299,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(503, "Список недоступен. Проверьте подключение бота.")
         if self.path == "/sessions":
             return self.respond(200,json.dumps(self.server.auth.overview()),"application/json")
-        read = {"/support": diagnostics.support_report, "/guilds": admin_tools.servers,
+        read = {"/stability": stability.report, "/support": diagnostics.support_report, "/guilds": admin_tools.servers,
                 "/settings": lambda: admin_tools.settings(guild),
                 "/previous": lambda: admin_tools.previous(guild),
                 "/history": lambda: admin_tools.decisions(guild),

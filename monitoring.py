@@ -1,3 +1,4 @@
+import stability
 """Локальные показатели процесса и проверенные снимки SQLite."""
 import asyncio
 import hashlib
@@ -78,6 +79,7 @@ async def monitor(client):
     process.cpu_percent()
     data = dict(pid=process.pid, born=process.create_time(), identity=process_identity(process))
     next_copy = next_counts = 0
+    sampled = None
     while True:
         now = time.time()
         if now >= next_copy:
@@ -109,6 +111,10 @@ async def monitor(client):
                         online=client.is_ready() and any(w.started for w in client.servers.values()),
                         ping=round(latency * 1000) if client.is_ready() and math.isfinite(latency) else None)
             await asyncio.to_thread(write_status, data.copy())
+            if sampled != int(now)//60:
+                sampled = int(now)//60
+                await client.store.run(stability.collect, client.store, data.copy(), len(asyncio.all_tasks()),
+                                       client.disconnects, client.error_counter.total)
         except Exception:
             log.exception("Ошибка обновления показателей")
         await asyncio.sleep(5)

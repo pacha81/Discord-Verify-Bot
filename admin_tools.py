@@ -158,7 +158,8 @@ def enable_events():
     folder = ROOT / 'data'
     folder.mkdir(mode=0o700, exist_ok=True)
     sink = RotatingFileHandler(folder / 'events.jsonl', maxBytes=500000, backupCount=2, encoding='utf8')
-    sink.setLevel(logging.WARNING)
+    sink.setLevel(logging.INFO)
+    sink.addFilter(lambda record: record.levelno >= logging.WARNING or record.name == 'verify.undo')
     formatter = EventFormatter()
     formatter.key = vault.master(ROOT)
     sink.setFormatter(formatter)
