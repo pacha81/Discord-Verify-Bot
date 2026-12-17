@@ -1,3 +1,4 @@
+import discord_catalog
 """Локальная панель управления одним процессом бота."""
 import accounts
 import admin_tools
@@ -287,6 +288,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403, "Доступ запрещён")
         if self.role != "admin" and self.path not in ("/status","/history","/queue","/members","/moderators","/analytics/1","/analytics/7","/analytics/30","/comparison/1","/comparison/7","/comparison/30"):
             return self.respond(403,"Требуется администратор.")
+        if self.path == "/catalog":
+            if not read_status().get("online"):
+                return self.respond(503, "Запустите бота для выбора ролей и каналов.")
+            try:
+                profile = admin_tools.selected(guild)
+                result = discord_catalog.request(ROOT, profile['GUILD_ID'])
+                return self.respond(200, json.dumps(result), "application/json")
+            except (OSError, ValueError, KeyError, RuntimeError):
+                return self.respond(503, "Список недоступен. Проверьте подключение бота.")
         if self.path == "/sessions":
             return self.respond(200,json.dumps(self.server.auth.overview()),"application/json")
         read = {"/support": diagnostics.support_report, "/guilds": admin_tools.servers,
@@ -384,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,message)
             except Exception:
                 return self.respond(503,"Не удалось проверить копию. Проверьте базу и ключ.")
-        if self.path == "/settings":
+        if self.path in ("/settings", "/check-routing"):
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
@@ -393,7 +403,12 @@ class Handler(BaseHTTPRequestHandler):
                 with actions_lock:
                     if self.server.closing:
                         return self.respond(503, "Панель закрывается")
-                    admin_tools.save(values, self.headers.get("X-Guild"))
+                    guild = self.headers.get("X-Guild")
+                    checking = self.path == "/check-routing"
+                    admin_tools.check_routing(values, guild, checking)
+                    if checking:
+                        return self.respond(200, "Роли, каналы и права проверены.")
+                    admin_tools.save(values, guild)
                 record("Настройки сохранены. Требуется перезапуск бота.")
                 return self.respond(200, "Сохранено. Примените настройки перезапуском бота.")
             except ValueError as error:

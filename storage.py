@@ -266,3 +266,9 @@ class Requests:
         with self.open() as db:
             return db.execute("""UPDATE requests SET resolved_by=? WHERE guild_id=? AND id=?
                 AND appeal IS NOT NULL AND resolved_by IS NULL""", (actor,guild,key)).rowcount == 1
+
+    def has_active_requests(self, guild):
+        with self.open() as db:
+            return db.execute("""SELECT 1 FROM requests WHERE guild_id=?
+                AND status IN ('awaiting','sending','pending','approving') LIMIT 1""",
+                (guild,)).fetchone() is not None

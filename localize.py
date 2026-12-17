@@ -1,5 +1,10 @@
 """Translate static UI literals only. Never rewrite user-submitted content."""
 TEXT = {
+'Роль до проверки':'Initial role','Роль после проверки':'Verified role','Роль модератора':'Moderator role',
+'Канал проверки':'Review channel','Проверить права':'Check permissions','Выберите из списка':'Choose an option',
+'Не выбран':'None','Недоступно · ':'Unavailable · ','Получаем список из Discord…':'Loading Discord options…',
+'Проверяем права…':'Checking permissions…','Проверка недоступна.':'Check unavailable.',
+'Запустите бота и обновите список. Отображены сохранённые ID.':'Start the bot and refresh. Showing saved IDs.',
 'Скачать CSV':'Download CSV','Предыдущий период':'Previous period','Решений':'Decisions',
 'Обзор ↑':'Overview ↑','Настроить виджеты':'Choose widgets',
 'Сверка заявок задерживается более 3 минут':'Reconciliation overdue by over 3 minutes',

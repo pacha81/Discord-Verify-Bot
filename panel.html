@@ -58,7 +58,7 @@ nav button:not([aria-selected=true]){background:transparent;color:var(--muted)}
 nav button:hover,nav a:hover{background:var(--line);color:inherit}
 nav a{border-bottom:1px solid var(--line)}
 #workspace{scroll-margin-top:24px}}
-</style><main id="overview"><nav aria-label="Управление"><a href="#overview">Обзор ↑</a><button data-page="history">Решения</button><button data-page="analytics">Аналитика</button><button data-page="queue">Очередь</button><button data-page="members">Участники</button><button data-page="moderators">Модераторы</button><button data-page="events">Ошибки и предупреждения</button><button data-page="sessions">Безопасность</button><button data-page="settings">Настройки</button></nav><header><h1>Управление ботом</h1><select id="guildChoice" aria-label="Discord" hidden></select><button id="theme">Тема ◐</button><button id="language">RU / EN</button><form method="post" action="/logout"><button>Выйти</button></form></header><section class="bar"><strong id="state">Подключение к панели…</strong><div><button id="start" disabled>Запустить</button><button id="restart" disabled>Перезапустить</button><button id="stop" disabled>Остановить</button></div></section><p id="err" role="alert"></p><small id="owner"></small>
+#settings label{min-width:0}#settings select{width:100%;max-width:100%}#catalogInfo{color:var(--muted);overflow-wrap:anywhere}</style><main id="overview"><nav aria-label="Управление"><a href="#overview">Обзор ↑</a><button data-page="history">Решения</button><button data-page="analytics">Аналитика</button><button data-page="queue">Очередь</button><button data-page="members">Участники</button><button data-page="moderators">Модераторы</button><button data-page="events">Ошибки и предупреждения</button><button data-page="sessions">Безопасность</button><button data-page="settings">Настройки</button></nav><header><h1>Управление ботом</h1><select id="guildChoice" aria-label="Discord" hidden></select><button id="theme">Тема ◐</button><button id="language">RU / EN</button><form method="post" action="/logout"><button>Выйти</button></form></header><section class="bar"><strong id="state">Подключение к панели…</strong><div><button id="start" disabled>Запустить</button><button id="restart" disabled>Перезапустить</button><button id="stop" disabled>Остановить</button></div></section><p id="err" role="alert"></p><small id="owner"></small>
 <section><header><h2>Состояние бота</h2><small>Последние 5 минут</small></header>
 <p id="alert" role="status"></p><div class="grid" id="resources"></div></section>
 <details id="widgets"><summary>Настроить виджеты</summary>
@@ -83,11 +83,16 @@ nav a{border-bottom:1px solid var(--line)}
 <div class="table" id="results"></div>
 <form hidden id="settings"><div class="grid">
 <label>Режим проверки<select name="VERIFY_MODE"><option value="self_join">Самостоятельный вход</option><option value="waiting_room">Комната ожидания</option></select></label>
-<label>Основной канал · ID<input required name="MAIN_VOICE_CHANNEL_ID" inputmode="numeric"></label>
-<label>Комната ожидания · ID<input name="WAITING_VOICE_CHANNEL_ID" inputmode="numeric"></label>
-<label>Канал напоминаний · ID<input name="REMINDER_VOICE_CHANNEL_ID" inputmode="numeric"></label>
+<label>Роль до проверки<select name="REQUIRED_ROLE_ID" data-kind="roles" required></select></label>
+<label>Роль после проверки<select name="VERIFIED_ROLE_ID" data-kind="roles" required></select></label>
+<label>Роль модератора<select name="MODERATOR_ROLE_ID" data-kind="roles" required></select></label>
+<label>Канал проверки<select name="MODERATION_CHANNEL_ID" data-kind="text" required></select></label>
+<label>Основной канал<select name="MAIN_VOICE_CHANNEL_ID" data-kind="voice" required></select></label>
+<label>Комната ожидания<select name="WAITING_VOICE_CHANNEL_ID" data-kind="voice" ></select></label>
+<label>Канал напоминаний<select name="REMINDER_VOICE_CHANNEL_ID" data-kind="voice" ></select></label>
 <label>Параллельные загрузки<input name="UPLOAD_LIMIT" type="number" min="1" max="5" required></label>
-</div><fieldset id="extraSettings" disabled hidden><legend>Ограничения и сообщения</legend>
+</div><button type="button" id="checkRouting">Проверить права</button>
+<p role="status" id="catalogInfo"></p><fieldset id="extraSettings" disabled hidden><legend>Ограничения и сообщения</legend>
 <small>Нулевой срок хранения отключает удаление. Положительный срок включает автоматическое удаление после перезапуска.</small>
 <div class="grid"><label>Возраст аккаунта, дн.<input required type="number" name="MIN_ACCOUNT_DAYS" min="0" max="1000000"></label>
 <label>На сервере, мин<input required type="number" name="MIN_SERVER_MINUTES" min="0" max="1000000"></label>
@@ -327,6 +332,38 @@ function draw(){
   }
   el('results').replaceChildren(table.rows.length>1?table:'Нет записей');
 }
+let catalog=null;
+function fillSettings(data){
+  for(const field of form.querySelectorAll('[data-kind]')){
+    const current=data[field.name]??field.value;
+    const list=catalog?.[field.dataset.kind]||[];
+    field.replaceChildren(new Option(field.required?'Выберите из списка':'Не выбран',''));
+    for(const [id,title] of list)field.add(new Option(title+' · '+id,id));
+    if(current&&!list.some(([id])=>id===current)){
+      field.add(new Option((catalog?'Недоступно · ':'ID · ')+current,current));
+    }
+    field.value=current;
+    field.disabled=!(field.name in data)&&!field.value;
+    field.parentElement.hidden=field.disabled;
+  }
+  for(const [name,value] of Object.entries(data)){
+    const input=form.elements.namedItem(name);
+    if(input)input.value=value;
+  }
+}
+el('checkRouting').onclick=async()=>{
+  const rev=revision;
+  el('checkRouting').disabled=true;
+  el('catalogInfo').textContent='Проверяем права…';
+  try{
+    const r=await requestPanel('/check-routing',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(Object.fromEntries(new FormData(form))),signal:AbortSignal.timeout(15000)});
+    const result=await r.text();
+    if(rev===revision)el('catalogInfo').textContent=result;
+  }catch{if(rev===revision)el('catalogInfo').textContent='Проверка недоступна.';}
+  finally{if(rev===revision)el('checkRouting').disabled=!catalog;}
+};
+form.onchange=()=>{el('catalogInfo').textContent=catalog?.server||'';};
 async function loadPage(key){
   const rev=++revision;
   page=key;rows=[];
@@ -344,7 +381,18 @@ async function loadPage(key){
     if(rev!==revision)return;
     el('feedback').textContent='';
     if(key==='settings'){
-      for(const [name,value] of Object.entries(data))form.elements.namedItem(name).value=value;
+      catalog=null;
+      el('feedback').textContent='Получаем список из Discord…';
+      try{
+        const response=await requestPanel('/catalog',{signal:AbortSignal.timeout(12000)});
+        const result=response.ok?await response.json():null;
+        if(rev!==revision)return;
+        catalog=result;
+      }catch{if(rev!==revision)return;}
+      el('feedback').textContent='';
+      el('catalogInfo').textContent=catalog?.server||'Запустите бота и обновите список. Отображены сохранённые ID.';
+      el('checkRouting').disabled=!catalog;
+      fillSettings(data);
       el('extraSettings').hidden=el('extraSettings').disabled=!('HISTORY_DAYS' in data);
       form.hidden=false;
     }else{rows=data;if(key==='analytics')chart();else draw();}
@@ -372,7 +420,7 @@ el('previous').onclick=async()=>{
     if(!r.ok)throw Error();
     const data=await r.json();
     if(rev!==revision)return;
-    for(const [key,value] of Object.entries(data))form.elements.namedItem(key).value=value;
+    fillSettings({...Object.fromEntries(new FormData(form)),...data});
     el('feedback').textContent='Проверьте значения и нажмите «Сохранить».';
   }catch{if(rev===revision)el('feedback').textContent='Копия недоступна.';}
 };
@@ -382,7 +430,7 @@ form.onsubmit=async e=>{
      && !confirm('Включено удаление старых данных. Сохранить настройки?'))return;
   const rev=revision;
   try{
-    const r=await requestPanel('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form))),signal:AbortSignal.timeout(8000)});
+    const r=await requestPanel('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form))),signal:AbortSignal.timeout(15000)});
     const text=await r.text();
     if(rev===revision)el('feedback').textContent=text;
   }catch{if(rev===revision)el('feedback').textContent='Не удалось сохранить настройки.';}

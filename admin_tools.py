@@ -1,3 +1,4 @@
+import discord_catalog
 import guilds
 import json
 import vault
@@ -24,7 +25,7 @@ LIMITS = {"MIN_ACCOUNT_DAYS": "0", "MIN_SERVER_MINUTES": "0", "QUEUE_LIMIT": "20
           "AWAIT_MINUTES": "1440", "REAPPLY_SECONDS": "0", "ALERT_MINUTES": "0",
           "AUDIO_RETENTION_HOURS": "0", "HISTORY_DAYS": "0"}
 TEXT_FIELDS = ("HELP_TEXT", "REJECT_TEXT", "APPROVE_TEXT", "REVIEW_TITLE", "REJECTION_HINT")
-FIELDS += tuple(LIMITS) + TEXT_FIELDS
+FIELDS += tuple(LIMITS) + TEXT_FIELDS + discord_catalog.ROLES + ('MODERATION_CHANNEL_ID',)
 
 
 def config():
@@ -70,6 +71,9 @@ def save(values, guild=None):
         raise ValueError('Неверный набор настроек.')
     if any(not isinstance(v, str) for v in values.values()):
         raise ValueError('Ожидались текстовые значения.')
+    for field in (*discord_catalog.ROLES, 'MODERATION_CHANNEL_ID'):
+        if values[field] and not re.fullmatch('[1-9][0-9]{0,18}', values[field]):
+            raise ValueError('Проверьте ID роли или канала.')
     for field in LIMITS:
         if not re.fullmatch(r"[0-9]{1,7}", values[field]) or not (int(field=="QUEUE_LIMIT") <= int(values[field]) <= 1000000):
             raise ValueError("Проверьте ограничение " + field)
@@ -283,3 +287,15 @@ def comparison(period, guild=None):
                 (int(cfg['GUILD_ID']),start-offset,end-offset)).fetchone()
             result.append(list(row))
         return result
+
+def check_routing(values, guild, force=False):
+    if not isinstance(values, dict) or set(values) != set(FIELDS) or not all(
+            isinstance(v,str) for v in values.values()):
+        raise ValueError('Неверный формат настроек. Обновите страницу.')
+    current = settings(guild)
+    if force or any(values[k] != current[k] for k in discord_catalog.ROUTING):
+        from monitoring import read_status
+        if not read_status().get('online'):
+            raise ValueError('Для проверки ролей и каналов запустите бота.')
+        selected_ids = {k: values[k] for k in discord_catalog.ROUTING}
+        discord_catalog.request(ROOT, selected(guild)['GUILD_ID'], selected_ids)

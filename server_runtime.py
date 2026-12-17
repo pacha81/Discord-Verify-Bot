@@ -146,11 +146,12 @@ class ServerRuntime:
         except discord.NotFound:
             return None
 
-    async def review_channel(self, guild):
-        channel = await guild.fetch_channel(self.cfg.review)
+    async def review_channel(self, guild, cfg=None):
+        cfg = cfg or self.cfg
+        channel = await guild.fetch_channel(cfg.review)
         if channel.type != discord.ChannelType.text or guild.me is None:
             raise ValueError("Проверьте ID текстового канала модерации.")
-        permitted = {self.cfg.moderator, self.user.id}
+        permitted = {cfg.moderator, self.user.id}
         permitted.update(role.id for role in guild.me.roles
                          if role.tags and role.tags.bot_id == self.user.id)
         if channel.overwrites_for(guild.default_role).view_channel is not False:

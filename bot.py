@@ -1,3 +1,4 @@
+import discord_catalog
 import resilience
 import admission
 import time
@@ -93,6 +94,7 @@ class VerifyBot(ServerRuntime, discord.Client):
         trigger = diagnostics.DATA / "health.request"
         while True:
             try:
+                await discord_catalog.serve(self, diagnostics.DATA)
                 if trigger.exists():
                     trigger.unlink(missing_ok=True)
                     rows = []

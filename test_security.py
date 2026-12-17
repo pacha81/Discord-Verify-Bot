@@ -129,7 +129,7 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(request('GET','/guilds')[1], b'[]')
             self.assertEqual(request('GET','/history',guild='11')[0].status,403)
             self.assertEqual(request('GET','/status',guild='11')[0].status,403)
-            for route in ('/previous','/support','/settings','/sessions'):
+            for route in ('/catalog','/previous','/support','/settings','/sessions'):
                 self.assertEqual(request('GET',route)[0].status,403)
             self.assertEqual(request('GET','/comparison/1',guild='11')[0].status,403)
         self.assertEqual(request('POST','/settings',origin='https://invalid.test')[0].status,403)
