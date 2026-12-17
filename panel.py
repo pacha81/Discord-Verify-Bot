@@ -1,4 +1,5 @@
 """Локальная панель управления одним процессом бота."""
+import accounts
 import admin_tools
 import localize
 import diagnostics
@@ -262,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
     def login_page(self, code=200):
         msg = {401: "Проверьте данные входа и код.", 429: "Повторите через минуту."}.get(code, "")
         page = (ROOT / "login.html").read_text("utf8").replace("MESSAGE", msg)
-        return self.respond(code, page.replace("OTPHIDDEN", "" if self.server.auth.otp else "hidden"), "text/html")
+        return self.respond(code, page.replace("OTPHIDDEN", "" if self.server.auth.otp or self.server.auth.extra else "hidden"), "text/html")
 
     def authorized(self):
         self.role = self.server.auth.check(self.headers.get("Cookie", ""), self.client_address[0],
@@ -342,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(400, "Ошибка формы")
             if code != 429:
                 record(f"{datetime.now(timezone.utc).isoformat()} • {self.client_address[0]} • " +
-                       ("Вход выполнен" if cookie else "Неудачная попытка входа"))
+                       ("Вход выполнен • " + form["username"] if cookie else "Неудачная попытка входа"))
             if not cookie:
                 return self.login_page(code)
             return self.respond(303, "", cookie=cookie)
@@ -488,9 +489,12 @@ def main():
         if addresses.strip():
             server.allowed = {str(ipaddress.IPv4Address(a.strip())) for a in addresses.split(",")} | {ip}
         moderator = secrets.token_urlsafe(18) if config.get("PANEL_MODERATOR")=="1" and not otp else None
-        server.auth = Sessions(password, otp, moderator)
+        extra = accounts.credentials(ROOT)
+        server.auth = Sessions(password, otp, moderator, extra)
         server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         def show_login():
+            for name, (role, pw, _) in extra.items():
+                print(f"{name} ({role}) • {pw}", flush=True)
             if moderator:
                 print(f"moderator • {moderator}",flush=True)
             print(f"Адрес: {url}\nПользователь: admin\nПароль: {password}\n"
