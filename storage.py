@@ -86,7 +86,7 @@ class Requests:
                 for field in ("note", "appeal", "original_roles", "undo_from"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} TEXT")
-                for field in ("card_removed", "note_actor", "resolved_by", "created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
+                for field in ("card_removed", "card_marked", "note_actor", "resolved_by", "created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} INTEGER")
                 db.execute("""CREATE INDEX IF NOT EXISTS cancelled_cards ON requests(guild_id, channel_id)
@@ -312,10 +312,10 @@ class Requests:
         with self.open() as db:
             return db.execute("""SELECT id,guild_id,user_id,channel_id,message_id FROM requests
                 WHERE guild_id=? AND channel_id=? AND status='cancelled'
-                AND message_id IS NOT NULL AND card_removed IS NULL
+                AND message_id IS NOT NULL AND card_removed IS NULL AND card_marked IS NULL
                 ORDER BY id LIMIT 10""", (guild,channel)).fetchall()
 
-    def card_removed(self, key, message):
+    def finish_card_update(self, key, message, missing):
         with self.open() as db:
-            db.execute("""UPDATE requests SET card_removed=1,audio_cleared=1
-                          WHERE id=? AND message_id=? AND status='cancelled'""", (key,message))
+            db.execute("""UPDATE requests SET card_marked=1,card_removed=?,audio_cleared=1
+                          WHERE id=? AND message_id=? AND status='cancelled'""", (1 if missing else None,key,message))

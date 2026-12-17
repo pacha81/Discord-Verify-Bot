@@ -62,7 +62,7 @@ class ServerRuntime:
     async def db_call(self, method, *args, **kwargs):
         return await self.performance.timed("db", self.store.run(method, *args, **kwargs))
 
-    async def remove_cancelled_card(self, row):
+    async def mark_cancelled_card(self, row):
         key = row['id']
         if (row['guild_id'] != self.cfg.guild or row['channel_id'] != self.cfg.review
                 or not row['message_id'] or key in self.cleaning_cards):
@@ -71,6 +71,7 @@ class ServerRuntime:
         if not guild or guild.unavailable:
             return False
         self.cleaning_cards.add(key)
+        missing = False
         try:
             channel = guild.get_channel(self.cfg.review) or await guild.fetch_channel(self.cfg.review)
             message = await channel.fetch_message(row['message_id'])
@@ -79,16 +80,20 @@ class ServerRuntime:
                     or not message.content.startswith(marker)):
                 log.warning("Карточка №%s не соответствует отменённой заявке.", key)
                 return False
-            await message.delete()
+            await message.edit(
+                embed=discord.Embed(title="Отменена пользователем", colour=discord.Colour.dark_grey()),
+                attachments=[], view=None, allowed_mentions=discord.AllowedMentions.none(),
+            )
         except discord.NotFound as error:
             if error.code != 10008:  # Unknown Message is already gone.
                 return False
+            missing = True
         except (discord.DiscordException, OSError, asyncio.TimeoutError) as error:
-            log.warning("Удаление карточки №%s отложено (%s).", key, type(error).__name__)
+            log.warning("Обновление карточки №%s отложено (%s).", key, type(error).__name__)
             return False
         finally:
             self.cleaning_cards.discard(key)
-        await self.db_call(self.store.card_removed, key, row['message_id'])
+        await self.db_call(self.store.finish_card_update, key, row['message_id'], missing)
         return True
 
     async def remove_old_audio(self, hours):
@@ -116,7 +121,7 @@ class ServerRuntime:
                 log.error("Сервер %s недоступен.", self.cfg.guild)
                 return
             for row in await self.db_call(self.store.cancelled_cards, self.cfg.guild, self.cfg.review):
-                await self.remove_cancelled_card(row)
+                await self.mark_cancelled_card(row)
             await self.db_call(self.store.maintain, self.cfg.guild, self.wait_minutes, self.retention)
             now = time.monotonic()
             self.verifying = {k:v for k,v in self.verifying.items() if v>now}
@@ -457,7 +462,7 @@ class ServerRuntime:
             return
         if row["status"] == "cancelled":
             await reply("Участник отменил заявку.")
-            await self.remove_cancelled_card(row)
+            await self.mark_cancelled_card(row)
             return
         if row["status"] != "pending":
             await reply("Заявка уже обработана или обрабатывается.")

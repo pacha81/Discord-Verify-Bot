@@ -50,9 +50,9 @@ async def answer(client, it, name):
             return 'Статус изменился. Проверьте /status.'
         if row['message_id'] is None:
             return 'Заявка отменена.'
-        if await client.remove_cancelled_card(row):
-            return 'Заявка отменена. Карточка удалена из канала модерации.'
-        return 'Заявка отменена. Карточку пока не удалось удалить. Бот повторит попытку.'
+        if await client.mark_cancelled_card(row):
+            return 'Заявка отменена.'
+        return 'Заявка отменена. Карточку пока не удалось обновить. Бот повторит попытку.'
     member = await client.member(it.guild,it.user.id)
     if not member or not member.get_role(client.cfg.moderator):
         return 'Нужна роль модератора.'
