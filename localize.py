@@ -1,5 +1,6 @@
 """Translate static UI literals only. Never rewrite user-submitted content."""
 TEXT = {
+'Скачать CSV':'Download CSV','Предыдущий период':'Previous period','Решений':'Decisions',
 'Обзор ↑':'Overview ↑','Настроить виджеты':'Choose widgets',
 'Сверка заявок задерживается более 3 минут':'Reconciliation overdue by over 3 minutes',
 'Ошибка резервного копирования':'Backup failed','перезапусков':'restarts',

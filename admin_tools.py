@@ -212,3 +212,29 @@ def backup_now(create):
     with closing(vault.connect(copies[-1],key,readonly=True)) as con:
         vault.verify(con)
     return 'Копия проверена • '+copies[-1].name
+
+
+def comparison(period, guild=None):
+    """Compare equal UTC intervals, including the elapsed portion of today's bin."""
+    import time
+    days = int(period)
+    if days not in (1, 7, 30):
+        raise ValueError('Недопустимый период')
+    cfg = selected(guild)
+    path = ROOT / (cfg.get('DATABASE_PATH') or 'data/verify.sqlite3')
+    if not path.is_file():
+        return []
+    step = 3600 if days == 1 else 86400
+    end = int(time.time()) + 1
+    start = (end-1)//step*step - days*86400 + step
+    with closing(vault.connect(path,vault.master(ROOT),readonly=True)) as db:
+        result = []
+        for offset in (0, days*86400):
+            row = db.execute("""SELECT count(*),coalesce(sum(status='approved'),0),
+                round(avg(CASE WHEN created_at<=unixepoch(decided_at)
+                  THEN (unixepoch(decided_at)-created_at)/60.0 END),1)
+                FROM requests WHERE guild_id=? AND status IN ('approved','rejected')
+                AND unixepoch(decided_at)>=? AND unixepoch(decided_at)<?""",
+                (int(cfg['GUILD_ID']),start-offset,end-offset)).fetchone()
+            result.append(list(row))
+        return result

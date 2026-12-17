@@ -284,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200, "[]", "application/json")
         if guild and self.role != "admin":
             return self.respond(403, "Доступ запрещён")
-        if self.role != "admin" and self.path not in ("/status","/history","/queue","/members","/moderators","/analytics/1","/analytics/7","/analytics/30"):
+        if self.role != "admin" and self.path not in ("/status","/history","/queue","/members","/moderators","/analytics/1","/analytics/7","/analytics/30","/comparison/1","/comparison/7","/comparison/30"):
             return self.respond(403,"Требуется администратор.")
         if self.path == "/sessions":
             return self.respond(200,json.dumps(self.server.auth.overview()),"application/json")
@@ -296,6 +296,8 @@ class Handler(BaseHTTPRequestHandler):
             read = lambda: admin_tools.report_data(self.path[1:], guild)
         if self.path in ("/analytics/1","/analytics/7","/analytics/30"):
             read = lambda: admin_tools.analytics(self.path.split("/")[-1], guild)
+        if self.path in ("/comparison/1","/comparison/7","/comparison/30"):
+            read = lambda: admin_tools.comparison(self.path.split("/")[-1], guild)
         if read:
             try:
                 return self.respond(200, json.dumps(read(), ensure_ascii=False), "application/json")

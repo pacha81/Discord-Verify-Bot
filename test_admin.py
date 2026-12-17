@@ -49,3 +49,18 @@ class AdminTests(unittest.TestCase):
         with patch.object(panel,'service_state',return_value=10), patch.object(panel,'read_status',return_value={'pid':10}), patch('panel.subprocess.run') as run:
             panel.restart()
             self.assertEqual(run.call_args.args[0], ['systemctl','--user','restart','verify-bot.service'])
+
+class ComparisonTests(unittest.TestCase):
+    def test_utc_comparison(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(admin,'ROOT',root))
+        (root/'.env').write_text('GUILD_ID=1\nDATABASE_PATH=db\n')
+        store = Requests(root/'db')
+        with store.instance(), store.open() as con:
+            for guild,days,status in [(1,0,'approved'),(1,7,'rejected'),(2,0,'approved')]:
+                con.execute("""INSERT INTO requests(guild_id,user_id,status,created_at,decided_at)
+                    VALUES(?,9,?,unixepoch()-?-120,datetime(unixepoch()-?,'unixepoch'))""",
+                    (guild,status,days*86400,days*86400))
+        self.assertEqual(admin.comparison(7),[[1,1,2.0],[1,0,2.0]])
+        with self.assertRaises(ValueError):
+            admin.comparison(90)
