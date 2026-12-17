@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 import vault
 import commands
+import guilds
 import diagnostics
 import json
 from admin_tools import enable_events
@@ -28,8 +29,8 @@ DM_SETTINGS = (
 )
 
 
-def read_id(name):
-    value = os.getenv(name, "")
+def read_id(name, values):
+    value = values.get(name, "")
     if not value.isascii() or not value.isdigit() or not 0 < int(value) < 2**63:
         raise ValueError(f"Укажите корректный ID в {name}.")
     return int(value)
@@ -47,16 +48,17 @@ class Settings:
     reminder: int | None
 
     @classmethod
-    def load(cls):
-        mode = os.getenv("VERIFY_MODE", "self_join").strip()
+    def load(cls, values=None):
+        values = os.environ if values is None else values
+        mode = values.get("VERIFY_MODE", "self_join").strip()
         if mode not in ("self_join", "waiting_room"):
             raise ValueError("Укажите self_join или waiting_room в VERIFY_MODE.")
         cfg = cls(
-            read_id("GUILD_ID"), read_id("REQUIRED_ROLE_ID"),
-            read_id("VERIFIED_ROLE_ID"), read_id("MODERATOR_ROLE_ID"),
-            read_id("MODERATION_CHANNEL_ID"), read_id("MAIN_VOICE_CHANNEL_ID"),
-            read_id("WAITING_VOICE_CHANNEL_ID") if mode == "waiting_room" else None,
-            read_id("REMINDER_VOICE_CHANNEL_ID") if os.getenv("REMINDER_VOICE_CHANNEL_ID") else None,
+            read_id("GUILD_ID", values), read_id("REQUIRED_ROLE_ID", values),
+            read_id("VERIFIED_ROLE_ID", values), read_id("MODERATOR_ROLE_ID", values),
+            read_id("MODERATION_CHANNEL_ID", values), read_id("MAIN_VOICE_CHANNEL_ID", values),
+            read_id("WAITING_VOICE_CHANNEL_ID", values) if mode == "waiting_room" else None,
+            read_id("REMINDER_VOICE_CHANNEL_ID", values) if values.get("REMINDER_VOICE_CHANNEL_ID") else None,
         )
         if len({cfg.guild, cfg.required, cfg.verified, cfg.moderator}) != 4:
             raise ValueError("Укажите три разные роли, исключая @everyone.")
@@ -75,10 +77,10 @@ class Rejection(discord.ui.Modal, title="Отклонить заявку"):
         super().__init__(timeout=300)
         self.bot = bot
         self.message = message
-        self.reason.placeholder = (os.getenv('REJECTION_HINT') or 'Например, запись слишком тихая')[:100]
+        self.reason.placeholder = (bot.option('REJECTION_HINT') or 'Например, запись слишком тихая')[:100]
 
     async def on_submit(self, interaction):
-        await self.bot.decide(interaction, self.message, self.reason.value.strip())
+        await self.bot.route(interaction).decide(interaction, self.message, self.reason.value.strip())
 
     async def on_error(self, interaction, error):
         await self.bot.interaction_error(interaction, error)
@@ -93,24 +95,24 @@ class Review(discord.ui.View):
         label="Одобрить", style=discord.ButtonStyle.success, custom_id="verify:approve"
     )
     async def approve(self, interaction, button):
-        await self.bot.decide(interaction, interaction.message)
+        await self.bot.route(interaction).decide(interaction, interaction.message)
 
     @discord.ui.button(
         label="Отклонить", style=discord.ButtonStyle.danger, custom_id="verify:reject"
     )
     async def reject(self, interaction, button):
-        if self.bot.can_moderate(interaction):
-            await interaction.response.send_modal(Rejection(self.bot, interaction.message))
+        if self.bot.route(interaction).can_moderate(interaction):
+            await interaction.response.send_modal(Rejection(self.bot.route(interaction), interaction.message))
         else:
             await interaction.response.send_message("Нужна роль модератора.", ephemeral=True)
 
     @discord.ui.button(label="Взять на 15 минут", custom_id="verify:claim")
     async def claim(self, interaction, button):
-        await self.bot.decide(interaction, interaction.message, action="claim")
+        await self.bot.route(interaction).decide(interaction, interaction.message, action="claim")
 
     @discord.ui.button(label="Повторить запись", custom_id="verify:retry")
     async def retry(self, interaction, button):
-        await self.bot.decide(interaction, interaction.message, action="retry")
+        await self.bot.route(interaction).decide(interaction, interaction.message, action="retry")
 
     async def on_error(self, interaction, error, item):
         await self.bot.interaction_error(interaction, error)
@@ -124,25 +126,22 @@ class VerifyEntry(discord.ui.View):
     @discord.ui.button(label="Пройти проверку", style=discord.ButtonStyle.primary,
                        custom_id="verify:begin")
     async def begin(self, interaction, button):
-        await self.bot.verify(interaction)
+        await self.bot.route(interaction).verify(interaction)
 
     async def on_error(self, interaction, error, item):
         await self.bot.interaction_error(interaction, error)
 
 
-class VerifyBot(discord.Client):
-    def __init__(self, cfg, store):
-        intents = discord.Intents.none()
-        intents.guilds = True
-        intents.dm_messages = True
-        intents.voice_states = True
-        self.performance = Performance()
-        super().__init__(intents=intents, allowed_mentions=NO_MENTIONS, max_messages=None,
-                         http_trace=self.performance.trace())
+class ServerRuntime:
+    def option(self, name):
+        return self.options.get(name)
+
+    def route(self, interaction):
+        return self.servers[interaction.guild_id]
+
+    def configure(self, cfg, options):
         self.cfg = cfg
-        self.store = store
-        self.tree = app_commands.CommandTree(self)
-        self.tree.error(self.interaction_error)
+        self.options = options
         self.configured_guild = discord.Object(id=cfg.guild)
         self.tree.command(
             name="verify", description="Подать заявку на доступ к голосовому каналу",
@@ -155,70 +154,17 @@ class VerifyBot(discord.Client):
         commands.register(self)
         self.recovery_lock = asyncio.Lock()
         self.uploading: set[int] = set()
-        self.upload_slots = asyncio.Semaphore(max(1, min(5, int(os.getenv("UPLOAD_LIMIT") or 3))))
+        self.upload_slots = asyncio.Semaphore(max(1, min(5, int(self.option("UPLOAD_LIMIT") or 3))))
         self.started = False
         self.verifying = {}
         self.approving = set()
         self.history_cursor = {}
-        self.queue_limit = max(1, int(os.getenv("QUEUE_LIMIT") or 20))
-        self.wait_minutes = max(0, int(os.getenv("AWAIT_MINUTES") or 1440))
-        self.retention = max(0, int(os.getenv("HISTORY_DAYS") or 0))
+        self.queue_limit = max(1, int(self.option("QUEUE_LIMIT") or 20))
+        self.wait_minutes = max(0, int(self.option("AWAIT_MINUTES") or 1440))
+        self.retention = max(0, int(self.option("HISTORY_DAYS") or 0))
 
     async def db_call(self, method, *args, **kwargs):
         return await self.performance.timed("db", self.store.run(method, *args, **kwargs))
-
-    async def setup_hook(self):
-        self.add_view(Review(self))
-        self.add_view(VerifyEntry(self))
-        await self.tree.sync(guild=self.configured_guild)
-        self.health_task = asyncio.create_task(self.check_health())
-        self.retry_task = asyncio.create_task(self.maintenance())
-        self.monitor_task = asyncio.create_task(monitor(self))
-        self.lag_task = asyncio.create_task(self.performance.watch_loop())
-
-    async def close(self):
-        tasks = [getattr(self, name, None) for name in ("lag_task", "monitor_task", "retry_task", "health_task")]
-        for task in tasks:
-            if task:
-                task.cancel()
-        await asyncio.gather(*(t for t in tasks if t), return_exceptions=True)
-        await super().close()
-
-    async def on_guild_available(self, guild):
-        if guild.id == self.cfg.guild and self.is_ready() and not self.started:
-            await self.on_ready()
-
-    async def check_health(self):
-        await self.wait_until_ready()
-        trigger = diagnostics.DATA / "health.request"
-        while True:
-            try:
-                if trigger.exists():
-                    trigger.unlink(missing_ok=True)
-                    rows = await diagnostics.permissions(self)
-                    await asyncio.to_thread(vault.atomic, diagnostics.DATA/"health.json", json.dumps(rows).encode())
-            except Exception:
-                log.exception("Не удалось проверить права.")
-            await asyncio.sleep(2)
-
-    async def maintenance(self):
-        await self.wait_until_ready()
-        while True:
-            await asyncio.sleep(60)
-            try:
-                if self.is_ready():
-                    await self.reconcile()
-                    hours = int(os.getenv("AUDIO_RETENTION_HOURS") or 0)
-                    if hours > 0:
-                        await self.remove_old_audio(hours)
-                    minutes = int(os.getenv("ALERT_MINUTES") or 0)
-                    if minutes > 0 and self.started:
-                        for item in await self.db_call(self.store.overdue, self.cfg.guild, minutes):
-                            channel = await self.review_channel(self.get_guild(self.cfg.guild))
-                            await channel.send(f"Заявка №{item['id']} ожидает решения с <t:{item['changed_at']}:f>. /queue")
-                            await self.db_call(self.store.mark_reminded, item['id'], item['message_id'])
-            except Exception:
-                log.exception("Сбой сверки заявок. Повтор через минуту.")
 
     async def remove_old_audio(self, hours):
         rows = await self.db_call(self.store.expired_audio, self.cfg.guild, self.cfg.review, hours)
@@ -237,9 +183,6 @@ class VerifyBot(discord.Client):
             except discord.HTTPException:
                 continue
             await self.db_call(self.store.audio_removed, row['id'])
-
-    async def on_ready(self):
-        await self.reconcile()
 
     async def reconcile(self):
         async with self.recovery_lock:
@@ -328,7 +271,9 @@ class VerifyBot(discord.Client):
             raise ValueError("Боту не хватает прав в канале модерации.")
         return channel
 
-    async def dm(self, user, text):
+    async def dm(self, user, text, *, scoped=True):
+        if scoped and len(self.servers) > 1:
+            text = f"[{self.cfg.guild}] {text}"
         try:
             await user.send(text)
         except discord.HTTPException as error:
@@ -337,7 +282,7 @@ class VerifyBot(discord.Client):
             return False
         return True
 
-    async def on_voice_state_update(self, member, before, after):
+    async def handle_voice(self, member, before, after):
         channel = after.channel
         if (member.bot or member.guild.id != self.cfg.guild or channel is None
                 or before.channel == channel or not isinstance(channel, discord.VoiceChannel)):
@@ -394,6 +339,8 @@ class VerifyBot(discord.Client):
 
     @timed_command("verify")
     async def verify(self, interaction: discord.Interaction):
+        if len(self.servers) > 1 and interaction.guild_id != self.cfg.guild:
+            return await interaction.response.send_message("Проверьте сервер.", ephemeral=True)
         now = time.monotonic()
         if self.verifying.get(interaction.user.id, 0) > now:
             await interaction.response.send_message("Подождите 10 секунд перед повтором.", ephemeral=True)
@@ -417,7 +364,7 @@ class VerifyBot(discord.Client):
         if member is None or not member.get_role(self.cfg.required):
             await interaction.followup.send("Подать заявку пока нельзя. У вас нет нужной роли.")
             return
-        delay = int(os.getenv("REAPPLY_SECONDS") or 0)
+        delay = int(self.option("REAPPLY_SECONDS") or 0)
         if delay > 0 and await self.db_call(self.store.recently_rejected, self.cfg.guild, member.id, delay):
             return await interaction.followup.send(f"Повторная подача доступна через {delay} секунд после отказа.")
         row = await self.db_call(self.store.start, self.cfg.guild, member.id)
@@ -433,7 +380,11 @@ class VerifyBot(discord.Client):
             waiting_url = f"https://discord.com/channels/{self.cfg.guild}/{self.cfg.waiting}"
             instructions += f" До решения можно зайти в комнату ожидания: {waiting_url}"
         try:
-            await member.send(instructions)
+            if len(self.servers) > 1:
+                instructions += f" Сервер {self.cfg.guild}. Ответьте голосовой записью именно на это сообщение через «Ответить»."
+            sent = await member.send(instructions)
+            if len(self.servers) > 1:
+                await self.db_call(self.store.bind_prompt, row["id"], self.cfg.guild, member.id, sent.id)
         except discord.Forbidden:
             await interaction.followup.send(f"Не удалось написать вам в личку. {DM_SETTINGS}")
         except discord.HTTPException:
@@ -441,11 +392,11 @@ class VerifyBot(discord.Client):
         else:
             await interaction.followup.send("Инструкция отправлена вам в личные сообщения.")
 
-    async def on_message(self, message):
+    async def handle_dm(self, message, target_id=None):
         if not self.started or not isinstance(message.channel, discord.DMChannel) or message.author.bot:
             return
         row = await self.db_call(self.store.active, self.cfg.guild, message.author.id)
-        if row is None or row["status"] != "awaiting":
+        if row is None or row["status"] != "awaiting" or (target_id is not None and row["id"] != target_id):
             return
         if not (message.flags.voice and len(message.attachments) == 1
                 and message.attachments[0].is_voice_message()):
@@ -464,7 +415,7 @@ class VerifyBot(discord.Client):
             return
         self.uploading.add(request_id)
         try:
-            async with self.upload_slots:
+            async with self.upload_slots, self.shared_uploads:
                 await self.upload_recording(message, guild, row)
         finally:
             self.uploading.discard(request_id)
@@ -504,7 +455,7 @@ class VerifyBot(discord.Client):
                     f"Заявка №{request_id}\nУчастник: <@{message.author.id}>\n"
                     f"ID: `{message.author.id}`\n"
                     f"Отправлено: {discord.utils.format_dt(message.created_at, 'F')}",
-                    embed=discord.Embed(title=os.getenv("REVIEW_TITLE") or "Проверка записи",
+                    embed=discord.Embed(title=self.option("REVIEW_TITLE") or "Проверка записи",
                                         colour=discord.Colour.blurple(), timestamp=message.created_at),
                     file=discord.File(audio, filename="voice-message.ogg"),
                     view=Review(self), nonce=message.id,
@@ -566,14 +517,18 @@ class VerifyBot(discord.Client):
             if not await self.db_call(self.store.change, request_id, "pending", "awaiting", moderator_id=moderator.id):
                 return await reply("Заявка занята или обработана.")
             recipient = await self.member(guild, row["user_id"])
-            delivered = bool(recipient) and await self.dm(recipient, "Модератор просит отправить новую голосовую запись в этот чат.")
+            notice = f"Модератор сервера «{guild.name}» просит повторить запись."
+            notice += " Повторите /verify и ответьте на новую инструкцию." if len(self.servers) > 1 else " Отправьте запись сюда."
+            delivered = bool(recipient) and await self.dm(recipient, notice)
             return await self.finish_review(message, reply, "возвращена для повторной записи", delivered)
         if rejection is not None:
             if not await self.db_call(self.store.change, request_id, "pending", "rejected",
                                      moderator_id=moderator.id, reason=rejection):
                 await reply("Заявка уже обработана или обрабатывается.")
                 return
-            notice = os.getenv("REJECT_TEXT") or "Ваша заявка отклонена."
+            notice = self.option("REJECT_TEXT") or "Ваша заявка отклонена."
+            if len(self.servers) > 1:
+                notice = f"«{guild.name}» • " + notice
             if rejection:
                 notice += f"\nПричина: {rejection}"
             notice += "\nДля новой заявки используйте /verify."
@@ -663,7 +618,7 @@ class VerifyBot(discord.Client):
                                     type(error).__name__, getattr(error, "code", None))
         link = f"https://discord.com/channels/{guild.id}/{self.cfg.main}"
         detail = "Вы перемещены в закрытый голосовой канал." if moved else f"Вход в канал: {link}"
-        return await self.dm(member, (os.getenv("APPROVE_TEXT") or "Ваша заявка одобрена.") + " " + detail), move_failed
+        return await self.dm(member, (self.option("APPROVE_TEXT") or "Ваша заявка одобрена.") + " " + detail), move_failed
 
     async def finish_review(self, message, reply, decision, delivered, move_failed=False):
         result = f"Заявка {decision}."
@@ -686,6 +641,149 @@ class VerifyBot(discord.Client):
             await interaction.response.send_message(message, ephemeral=True)
 
 
+    async def sweep(self):
+        await self.reconcile()
+        hours = int(self.option("AUDIO_RETENTION_HOURS") or 0)
+        if hours > 0:
+            await self.remove_old_audio(hours)
+        minutes = int(self.option("ALERT_MINUTES") or 0)
+        if minutes > 0 and self.started:
+            for item in await self.db_call(self.store.overdue, self.cfg.guild, minutes):
+                channel = await self.review_channel(self.get_guild(self.cfg.guild))
+                await channel.send(f"Заявка №{item['id']} ожидает решения с <t:{item['changed_at']}:f>. /queue")
+                await self.db_call(self.store.mark_reminded, item['id'], item['message_id'])
+
+
+class AdditionalServer(ServerRuntime):
+    """One set of commands and state, sharing the main Discord connection."""
+    def __init__(self, client, cfg, options):
+        self.client = client
+        self.tree = client.tree
+        self.store = client.store
+        self.performance = client.performance
+        self.shared_uploads = client.shared_uploads
+        self.servers = client.servers
+        self.configure(cfg, options)
+
+    @property
+    def user(self):
+        return self.client.user
+
+    @property
+    def latency(self):
+        return self.client.latency
+
+    def get_guild(self, guild):
+        return self.client.get_guild(guild)
+
+    async def fetch_user(self, user):
+        return await self.client.fetch_user(user)
+
+
+class VerifyBot(ServerRuntime, discord.Client):
+    def __init__(self, cfg, store, extra=None):
+        intents = discord.Intents.none()
+        intents.guilds = True
+        intents.dm_messages = True
+        intents.voice_states = True
+        self.performance = Performance()
+        super().__init__(intents=intents, allowed_mentions=NO_MENTIONS, max_messages=None,
+                         http_trace=self.performance.trace())
+        self.cfg = cfg
+        self.store = store
+        self.tree = app_commands.CommandTree(self)
+        self.tree.error(self.interaction_error)
+        self.servers = {cfg.guild:self}
+        self.shared_uploads = asyncio.Semaphore(5)
+        self.configure(cfg, os.environ)
+        for profile in (extra or {}).values():
+            other = Settings.load(profile)
+            if other.guild in self.servers:
+                raise ValueError("Повтор сервера")
+            self.servers[other.guild] = AdditionalServer(self,other,profile)
+
+    async def setup_hook(self):
+        self.add_view(Review(self))
+        self.add_view(VerifyEntry(self))
+        for worker in self.servers.values():
+            try:
+                await self.tree.sync(guild=worker.configured_guild)
+            except discord.HTTPException:
+                if len(self.servers) == 1:
+                    raise
+                log.exception("Ошибка синхронизации команд сервера %s",worker.cfg.guild)
+        self.health_task = asyncio.create_task(self.check_health())
+        self.retry_task = asyncio.create_task(self.maintenance())
+        self.monitor_task = asyncio.create_task(monitor(self))
+        self.lag_task = asyncio.create_task(self.performance.watch_loop())
+
+    async def close(self):
+        tasks = [getattr(self, name, None) for name in ("lag_task", "monitor_task", "retry_task", "health_task")]
+        for task in tasks:
+            if task:
+                task.cancel()
+        await asyncio.gather(*(t for t in tasks if t), return_exceptions=True)
+        await super().close()
+
+    async def on_guild_available(self, guild):
+        if guild.id in self.servers and self.is_ready() and not self.servers[guild.id].started:
+            await self.servers[guild.id].reconcile()
+
+    async def check_health(self):
+        await self.wait_until_ready()
+        trigger = diagnostics.DATA / "health.request"
+        while True:
+            try:
+                if trigger.exists():
+                    trigger.unlink(missing_ok=True)
+                    rows = []
+                    for worker in self.servers.values():
+                        checks = await diagnostics.permissions(worker)
+                        rows.extend([[f"{worker.cfg.guild} • {k}",v] for k,v in checks])
+                    await asyncio.to_thread(vault.atomic, diagnostics.DATA/"health.json", json.dumps(rows).encode())
+            except Exception:
+                log.exception("Не удалось проверить права.")
+            await asyncio.sleep(2)
+
+    async def each_server(self, operation):
+        for worker in self.servers.values():
+            try:
+                await operation(worker)
+            except Exception:
+                log.exception("Ошибка обработки сервера %s",worker.cfg.guild)
+
+    async def maintenance(self):
+        await self.wait_until_ready()
+        while True:
+            await asyncio.sleep(60)
+            if self.is_ready():
+                await self.each_server(ServerRuntime.sweep)
+
+    async def on_ready(self):
+        await self.each_server(ServerRuntime.reconcile)
+
+    async def on_voice_state_update(self, member, before, after):
+        worker = self.servers.get(member.guild.id)
+        if worker:
+            await worker.handle_voice(member,before,after)
+
+    async def on_message(self, message):
+        if not isinstance(message.channel, discord.DMChannel) or message.author.bot:
+            return
+        prompt = getattr(getattr(message, "reference", None), "message_id", None)
+        if len(self.servers) == 1:
+            # Never send a reply to a removed server's prompt to the primary server.
+            if isinstance(prompt, int):
+                previous = await self.db_call(self.store.prompt_target, message.author.id, prompt)
+                if previous and previous["guild_id"] != self.cfg.guild:
+                    return await self.dm(message.author, "Этот сервер отключён. Повторите /verify.")
+            return await self.handle_dm(message)
+        target = await self.db_call(self.store.prompt_target,message.author.id,prompt) if prompt else None
+        if target is None or target["guild_id"] not in self.servers:
+            return await self.dm(message.author,"Используйте /verify на нужном сервере и ответьте через «Ответить» на последнюю инструкцию бота.", scoped=False)
+        await self.servers[target["guild_id"]].handle_dm(message,target["id"])
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     load_dotenv(Path(__file__).with_name(".env"))
@@ -703,7 +801,7 @@ def main():
         db_path = Path(os.getenv("DATABASE_PATH") or "data/verify.sqlite3").resolve()
         store = Requests(db_path, key)
         with store.instance():
-            VerifyBot(cfg, store).run(token, log_handler=None)
+            VerifyBot(cfg, store, guilds.extras(cfg.guild)).run(token, log_handler=None)
     except (ValueError, RuntimeError, discord.LoginFailure, discord.Forbidden) as error:
         log.error("Запуск не удался: %s", error)
         raise SystemExit(1) from error

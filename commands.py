@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 import discord
 
@@ -31,7 +30,7 @@ async def answer(client, it, name):
     if name == 'version':
         return f"Discord Verify Bot • v{VERSION}"
     if name == 'help':
-        return os.getenv('HELP_TEXT') or '/verify — заявка. Отправьте голосовую запись в ЛС. /status — статус. /cancel — отмена.'
+        return client.option('HELP_TEXT') or '/verify — заявка. Отправьте голосовую запись в ЛС. /status — статус. /cancel — отмена.'
     if name == 'health':
         if not it.permissions.manage_guild:
             return 'Нужно право управления сервером.'

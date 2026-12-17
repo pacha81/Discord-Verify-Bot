@@ -91,7 +91,11 @@ async def monitor(client):
                 next_copy = now + 300
         try:
             if now >= next_counts:
-                data["counts"] = await asyncio.to_thread(counts, client.store, client.cfg.guild)
+                data["guild_counts"] = {
+                    str(g): await asyncio.to_thread(counts, client.store, g)
+                    for g in client.servers
+                }
+                data["counts"] = data["guild_counts"][str(client.cfg.guild)]
                 next_counts = now + 30
             latency = client.latency
             if client.is_ready():
@@ -99,7 +103,7 @@ async def monitor(client):
             data["performance"] = client.performance.snapshot()
             data.update(updated=time.time(), cpu=process.cpu_percent(),
                         ram=round(process.memory_info().rss / 1048576, 1),
-                        online=client.is_ready() and client.started,
+                        online=client.is_ready() and any(w.started for w in client.servers.values()),
                         ping=round(latency * 1000) if client.is_ready() and math.isfinite(latency) else None)
             await asyncio.to_thread(write_status, data.copy())
         except Exception:

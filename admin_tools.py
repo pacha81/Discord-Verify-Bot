@@ -1,3 +1,4 @@
+import guilds
 import json
 import vault
 import logging
@@ -23,13 +24,28 @@ def config():
     return dotenv_values(ROOT / '.env', interpolate=False)
 
 
-def settings():
-    values = config()
+def servers():
+    primary = config().get('GUILD_ID')
+    return [primary, *guilds.extras(primary, ROOT)] if primary else []
+
+
+def selected(guild):
+    cfg = config()
+    if not guild or guild == cfg.get('GUILD_ID'):
+        return cfg
+    profile = guilds.extras(cfg.get('GUILD_ID'), ROOT).get(guild)
+    if profile is None:
+        raise ValueError('Сервер не настроен.')
+    return dict(profile, DATABASE_PATH=cfg.get('DATABASE_PATH'))
+
+
+def settings(guild=None):
+    values = selected(guild)
     return {key: values.get(key) or {'VERIFY_MODE': 'self_join', 'UPLOAD_LIMIT': '3'}.get(key, '')
             for key in FIELDS}
 
 
-def save(values):
+def save(values, guild=None):
     if not isinstance(values, dict) or set(values) != set(FIELDS):
         raise ValueError('Неверный набор настроек.')
     if any(not isinstance(v, str) for v in values.values()):
@@ -47,6 +63,17 @@ def save(values):
             raise ValueError('Проверьте ID голосовых каналов.')
     if mode == 'waiting_room' and values[FIELDS[1]] == values[FIELDS[2]]:
         raise ValueError('Выберите разные каналы ожидания и назначения.')
+    if guild and guild != (primary := config().get('GUILD_ID')):
+        path = ROOT / 'data' / 'servers.json'
+        original = path.read_bytes()
+        profiles = guilds.extras(primary, ROOT)
+        if guild not in profiles:
+            raise ValueError('Сервер не настроен.')
+        profiles[guild].update(values)
+        if path.read_bytes() != original:
+            raise ValueError('Настройки изменились. Обновите страницу.')
+        vault.atomic(path, json.dumps(list(profiles.values()), ensure_ascii=False, indent=2).encode())
+        return
     path = ROOT / '.env'
     original = path.read_bytes()
     with TemporaryDirectory(dir=ROOT) as tmp:
@@ -60,8 +87,8 @@ def save(values):
         staged.replace(path)
 
 
-def decisions():
-    cfg = config()
+def decisions(guild=None):
+    cfg = selected(guild)
     path = ROOT / (cfg.get('DATABASE_PATH') or 'data/verify.sqlite3')
     if not path.is_file():
         return []
@@ -120,8 +147,8 @@ def events():
     return result
 
 
-def report_data(section):
-    cfg = config()
+def report_data(section, guild=None):
+    cfg = selected(guild)
     path = ROOT / (cfg.get('DATABASE_PATH') or 'data/verify.sqlite3')
     if not path.is_file():
         return []
@@ -140,7 +167,7 @@ def report_data(section):
             AND {column} IS NOT NULL GROUP BY {column} ORDER BY count(*) DESC LIMIT 100""",(guild,))]
 
 
-def analytics(period):
+def analytics(period, guild=None):
     """Group completed decisions by UTC hour/day. Exclude unknown submission times."""
     import time
     period = int(period)
@@ -149,7 +176,7 @@ def analytics(period):
     step = 3600 if period == 1 else 86400
     size = 24 if period == 1 else period
     start = int(time.time()) // step * step - (size-1)*step
-    cfg = config()
+    cfg = selected(guild)
     path = ROOT / (cfg.get("DATABASE_PATH") or "data/verify.sqlite3")
     bins = [[start+i*step, 0, 0, None] for i in range(size)]
     if not path.exists():

@@ -103,10 +103,10 @@ class SecurityTests(unittest.TestCase):
         threading.Thread(target=srv.serve_forever,daemon=True).start()
         self.addCleanup(srv.shutdown)
         cookie=''
-        def request(method,path,body='',origin=None):
+        def request(method,path,body='',origin=None,guild=''):
             c=http.client.HTTPSConnection('127.0.0.1',srv.server_port,context=client,timeout=4)
             c.request(method,path,body,{'Origin':origin or 'https://'+srv.panel_host,
-                     'Content-Type':'application/x-www-form-urlencoded','Cookie':cookie})
+                     'Content-Type':'application/x-www-form-urlencoded','Cookie':cookie,'X-Guild':guild})
             r=c.getresponse()
             payload=r.read()
             c.close()
@@ -125,6 +125,10 @@ class SecurityTests(unittest.TestCase):
         self.assertIn(b'<script nonce=',body)
         self.assertIn('frame-ancestors',r.getheader('Content-Security-Policy'))
         self.assertEqual(request('GET','/settings')[0].status,200)
+        with patch.object(srv.auth, 'check', return_value='moderator'):
+            self.assertEqual(request('GET','/guilds')[1], b'[]')
+            self.assertEqual(request('GET','/history',guild='11')[0].status,403)
+            self.assertEqual(request('GET','/status',guild='11')[0].status,403)
         self.assertEqual(request('POST','/settings',origin='https://invalid.test')[0].status,403)
         self.assertEqual(request('POST','/logout')[0].status,303)
         self.assertEqual(request('GET','/settings')[0].status,401)

@@ -275,16 +275,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(401, "Войдите в панель")
         if self.path == "/":
             return self.respond(200, (ROOT / "panel.html").read_text("utf-8"), "text/html")
+        guild = self.headers.get("X-Guild", "")
+        if self.path == "/guilds" and self.role != "admin":
+            return self.respond(200, "[]", "application/json")
+        if guild and self.role != "admin":
+            return self.respond(403, "Доступ запрещён")
         if self.role != "admin" and self.path not in ("/status","/history","/queue","/members","/moderators","/analytics/1","/analytics/7","/analytics/30"):
             return self.respond(403,"Требуется администратор.")
         if self.path == "/sessions":
             return self.respond(200,json.dumps(self.server.auth.overview()),"application/json")
-        read = {"/settings": admin_tools.settings, "/history": admin_tools.decisions,
+        read = {"/guilds": admin_tools.servers,
+                "/settings": lambda: admin_tools.settings(guild),
+                "/history": lambda: admin_tools.decisions(guild),
                 "/events": admin_tools.events}.get(self.path)
         if self.path in ("/queue","/members","/moderators"):
-            read = lambda: admin_tools.report_data(self.path[1:])
+            read = lambda: admin_tools.report_data(self.path[1:], guild)
         if self.path in ("/analytics/1","/analytics/7","/analytics/30"):
-            read = lambda: admin_tools.analytics(self.path.split("/")[-1])
+            read = lambda: admin_tools.analytics(self.path.split("/")[-1], guild)
         if read:
             try:
                 return self.respond(200, json.dumps(read(), ensure_ascii=False), "application/json")
@@ -292,7 +299,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(503, "Данные временно недоступны")
         if self.path == "/status":
             running = process is not None and process.poll() is None
-            metrics = read_status()
+            metrics = read_status().copy()
+            by_server = metrics.pop("guild_counts", {})
+            if guild and by_server:
+                metrics["counts"] = by_server.get(guild, {})
             try:
                 pid = service_state()
             except (OSError, subprocess.SubprocessError):
@@ -375,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
                 with actions_lock:
                     if self.server.closing:
                         return self.respond(503, "Панель закрывается")
-                    admin_tools.save(values)
+                    admin_tools.save(values, self.headers.get("X-Guild"))
                 record("Настройки сохранены. Требуется перезапуск бота.")
                 return self.respond(200, "Сохранено. Примените настройки перезапуском бота.")
             except ValueError as error:

@@ -1,5 +1,6 @@
 """Translate static UI literals only. Never rewrite user-submitted content."""
 TEXT = {
+'Проверьте data/servers.json и обновите страницу.':'Check data/servers.json and reload the page.',
 'Проверить систему':'Run checks','Проверить GitHub':'Check GitHub',
 'Создать копию':'Back up','Проверить копию':'Verify backup','Завершить':'Revoke','Простой, с':'Idle, s','Доступ':'Role','Сессия':'Session',
 'Период':'Period','24 часа':'24 hours','7 дней':'7 days','30 дней':'30 days','Среднее ожидание':'Average wait',

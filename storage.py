@@ -74,9 +74,11 @@ class Requests:
                 if "decided_at" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
                     db.execute("ALTER TABLE requests ADD COLUMN decided_at TEXT")
                 columns = {r[1] for r in db.execute("PRAGMA table_info(requests)")}
-                for field in ("created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared"):
+                for field in ("created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} INTEGER")
+                db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS prompt_route ON requests(prompt_id)
+                              WHERE prompt_id IS NOT NULL""")
                 db.execute("UPDATE requests SET changed_at=unixepoch() WHERE changed_at IS NULL")
                 db.execute("""CREATE INDEX IF NOT EXISTS decision_history
                               ON requests(guild_id, decided_at DESC, id DESC)
@@ -121,6 +123,7 @@ class Requests:
                     source_message_id = COALESCE(?, source_message_id),
                     channel_id = COALESCE(?, channel_id),
                     message_id = CASE WHEN ?='awaiting' THEN NULL ELSE COALESCE(?, message_id) END,
+                    prompt_id = CASE WHEN status='pending' THEN NULL ELSE prompt_id END,
                     owner = NULL, lease = NULL, reminded = NULL,
                     moderator_id = ?, reason = ?,
                     decided_at = CASE WHEN ? IN ('approved','rejected')
@@ -196,3 +199,13 @@ class Requests:
     def audio_removed(self,key):
         with self.open() as db:
             db.execute('UPDATE requests SET audio_cleared=1 WHERE id=?',(key,))
+
+    def bind_prompt(self, key, guild, user, prompt):
+        with self.open() as db:
+            return db.execute("""UPDATE requests SET prompt_id=? WHERE id=? AND guild_id=?
+                AND user_id=? AND status='awaiting'""",(prompt,key,guild,user)).rowcount == 1
+
+    def prompt_target(self, user, prompt):
+        with self.open() as db:
+            return db.execute("""SELECT id,guild_id FROM requests WHERE user_id=? AND prompt_id=?
+                AND status='awaiting'""",(user,prompt)).fetchone()
