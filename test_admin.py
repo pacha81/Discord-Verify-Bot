@@ -64,3 +64,20 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(admin.comparison(7),[[1,1,2.0],[1,0,2.0]])
         with self.assertRaises(ValueError):
             admin.comparison(90)
+
+class SettingsRestoreTests(unittest.TestCase):
+    def test_previous_and_injection(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(admin,'ROOT',root))
+        self.enterContext(patch('admin_tools.vault.master',return_value=b'x'*32))
+        (root/'.env').write_text('GUILD_ID=1\nMAIN_VOICE_CHANNEL_ID=5\nDISCORD_TOKEN=private\n')
+        old = admin.settings()
+        admin.save(dict(old, HELP_TEXT="test 'ok' #1", MIN_ACCOUNT_DAYS='3'))
+        self.assertEqual(admin.settings()['HELP_TEXT'], "test 'ok' #1")
+        self.assertEqual(admin.previous(), old)
+        self.assertNotIn('DISCORD_TOKEN',admin.previous())
+        for value in ('\nGUILD_ID=2', '${DISCORD_TOKEN}', 'x'*251):
+            with self.assertRaises(ValueError):
+                admin.save(dict(old,HELP_TEXT=value))
+        admin.save(admin.previous())
+        self.assertEqual(admin.settings(),old)

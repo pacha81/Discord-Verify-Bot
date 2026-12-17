@@ -87,7 +87,23 @@ nav a{border-bottom:1px solid var(--line)}
 <label>Комната ожидания · ID<input name="WAITING_VOICE_CHANNEL_ID" inputmode="numeric"></label>
 <label>Канал напоминаний · ID<input name="REMINDER_VOICE_CHANNEL_ID" inputmode="numeric"></label>
 <label>Параллельные загрузки<input name="UPLOAD_LIMIT" type="number" min="1" max="5" required></label>
-</div><button>Сохранить</button> <small>Изменения вступят в силу после перезапуска бота.</small></form>
+</div><fieldset id="extraSettings" disabled hidden><legend>Ограничения и сообщения</legend>
+<small>Нулевой срок хранения отключает удаление. Положительный срок включает автоматическое удаление после перезапуска.</small>
+<div class="grid"><label>Возраст аккаунта, дн.<input required type="number" name="MIN_ACCOUNT_DAYS" min="0" max="1000000"></label>
+<label>На сервере, мин<input required type="number" name="MIN_SERVER_MINUTES" min="0" max="1000000"></label>
+<label>Лимит очереди<input required type="number" name="QUEUE_LIMIT" min="1" max="1000000"></label>
+<label>Ожидание записи, мин<input required type="number" name="AWAIT_MINUTES" min="0" max="1000000"></label>
+<label>Пауза после отказа, с<input required type="number" name="REAPPLY_SECONDS" min="0" max="1000000"></label>
+<label>Напоминание через, мин<input required type="number" name="ALERT_MINUTES" min="0" max="1000000"></label>
+<label>Хранение аудио, ч<input required type="number" name="AUDIO_RETENTION_HOURS" min="0" max="1000000"></label>
+<label>Хранение истории, дн.<input required type="number" name="HISTORY_DAYS" min="0" max="1000000"></label>
+<label>Помощь<input name="HELP_TEXT" maxlength="250"></label>
+<label>Сообщение об отказе<input name="REJECT_TEXT" maxlength="250"></label>
+<label>Сообщение об одобрении<input name="APPROVE_TEXT" maxlength="250"></label>
+<label>Заголовок проверки<input name="REVIEW_TITLE" maxlength="250"></label>
+<label>Подсказка для отказа<input name="REJECTION_HINT" maxlength="100"></label>
+</div><button id="previous" type="button">Подставить предыдущие значения</button></fieldset>
+<button>Сохранить</button> <small>Изменения вступят в силу после перезапуска бота.</small></form>
 <p id="feedback" role="status"></p></section><section><header><h2>Журнал панели</h2><label><input id="scroll" type="checkbox" checked> Автопрокрутка</label></header><pre id="log"></pre></section></main>
 <script>
 async function requestPanel(path,opts){
@@ -318,6 +334,7 @@ async function loadPage(key){
     el('feedback').textContent='';
     if(key==='settings'){
       for(const [name,value] of Object.entries(data))form.elements.namedItem(name).value=value;
+      el('extraSettings').hidden=el('extraSettings').disabled=!('HISTORY_DAYS' in data);
       form.hidden=false;
     }else{rows=data;if(key==='analytics')chart();else draw();}
   }catch{if(rev===revision)el('feedback').textContent='Не удалось загрузить данные.';}
@@ -337,8 +354,21 @@ for(const box of document.querySelectorAll('[data-widget]')){
 }
 el('reload').onclick=()=>loadPage(page);
 el('filter').oninput=el('errors').onchange=draw;
+el('previous').onclick=async()=>{
+  const rev=revision;
+  try{
+    const r=await requestPanel('/previous',{signal:AbortSignal.timeout(8000)});
+    if(!r.ok)throw Error();
+    const data=await r.json();
+    if(rev!==revision)return;
+    for(const [key,value] of Object.entries(data))form.elements.namedItem(key).value=value;
+    el('feedback').textContent='Проверьте значения и нажмите «Сохранить».';
+  }catch{if(rev===revision)el('feedback').textContent='Копия недоступна.';}
+};
 form.onsubmit=async e=>{
   e.preventDefault();
+  if(!el('extraSettings').disabled && (+form.elements.HISTORY_DAYS.value || +form.elements.AUDIO_RETENTION_HOURS.value)
+     && !confirm('Включено удаление старых данных. Сохранить настройки?'))return;
   const rev=revision;
   try{
     const r=await requestPanel('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form))),signal:AbortSignal.timeout(8000)});

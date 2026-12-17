@@ -20,6 +20,13 @@ FIELDS = ('VERIFY_MODE', 'MAIN_VOICE_CHANNEL_ID', 'WAITING_VOICE_CHANNEL_ID',
           'REMINDER_VOICE_CHANNEL_ID', 'UPLOAD_LIMIT')
 
 
+LIMITS = {"MIN_ACCOUNT_DAYS": "0", "MIN_SERVER_MINUTES": "0", "QUEUE_LIMIT": "20",
+          "AWAIT_MINUTES": "1440", "REAPPLY_SECONDS": "0", "ALERT_MINUTES": "0",
+          "AUDIO_RETENTION_HOURS": "0", "HISTORY_DAYS": "0"}
+TEXT_FIELDS = ("HELP_TEXT", "REJECT_TEXT", "APPROVE_TEXT", "REVIEW_TITLE", "REJECTION_HINT")
+FIELDS += tuple(LIMITS) + TEXT_FIELDS
+
+
 def config():
     return dotenv_values(ROOT / '.env', interpolate=False)
 
@@ -41,8 +48,21 @@ def selected(guild):
 
 def settings(guild=None):
     values = selected(guild)
-    return {key: values.get(key) or {'VERIFY_MODE': 'self_join', 'UPLOAD_LIMIT': '3'}.get(key, '')
+    return {key: values.get(key) or {'VERIFY_MODE': 'self_join', 'UPLOAD_LIMIT': '3', **LIMITS}.get(key, '')
             for key in FIELDS}
+
+
+def previous(guild=None):
+    profile = selected(guild).get("GUILD_ID")
+    if not profile or not re.fullmatch("[0-9]{1,19}", profile):
+        raise ValueError("Проверьте GUILD_ID.")
+    path = ROOT / "data" / f"settings-{profile}.enc"
+    if not path.exists():
+        raise ValueError("Предыдущие настройки не найдены.")
+    try:
+        return json.loads(vault.unseal(vault.master(ROOT), "settings/"+profile, path.read_text("ascii")))
+    except InvalidTag:
+        raise ValueError("Копия настроек повреждена.") from None
 
 
 def save(values, guild=None):
@@ -50,6 +70,13 @@ def save(values, guild=None):
         raise ValueError('Неверный набор настроек.')
     if any(not isinstance(v, str) for v in values.values()):
         raise ValueError('Ожидались текстовые значения.')
+    for field in LIMITS:
+        if not re.fullmatch(r"[0-9]{1,7}", values[field]) or not (int(field=="QUEUE_LIMIT") <= int(values[field]) <= 1000000):
+            raise ValueError("Проверьте ограничение " + field)
+    for field in TEXT_FIELDS:
+        value = values[field]
+        if len(value) > (100 if field == "REJECTION_HINT" else 250) or not value.isprintable() or "$" in value or chr(92) in value:
+            raise ValueError("Проверьте текст " + field)
     mode = values['VERIFY_MODE']
     if mode not in ('waiting_room', 'self_join'):
         raise ValueError('Выберите режим проверки.')
@@ -63,6 +90,13 @@ def save(values, guild=None):
             raise ValueError('Проверьте ID голосовых каналов.')
     if mode == 'waiting_room' and values[FIELDS[1]] == values[FIELDS[2]]:
         raise ValueError('Выберите разные каналы ожидания и назначения.')
+    profile = selected(guild).get("GUILD_ID")
+    key_bytes = vault.master(ROOT)
+    if key_bytes and profile and re.fullmatch("[0-9]{1,19}", profile):
+        current = settings(guild)
+        if current != values:
+            sealed = vault.seal(key_bytes, "settings/"+profile, json.dumps(current))
+            vault.atomic(ROOT / "data" / f"settings-{profile}.enc", sealed.encode("ascii"))
     if guild and guild != (primary := config().get('GUILD_ID')):
         path = ROOT / 'data' / 'servers.json'
         original = path.read_bytes()
@@ -80,7 +114,7 @@ def save(values, guild=None):
         staged = Path(tmp) / '.env'
         staged.write_bytes(original)
         for key, value in values.items():
-            set_key(str(staged), key, value, quote_mode='never')
+            set_key(str(staged), key, value, quote_mode='always' if key in TEXT_FIELDS else 'never')
         staged.chmod(0o600)
         if original != path.read_bytes():
             raise ValueError('Настройки изменились. Обновите страницу.')

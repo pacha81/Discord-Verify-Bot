@@ -290,6 +290,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,json.dumps(self.server.auth.overview()),"application/json")
         read = {"/guilds": admin_tools.servers,
                 "/settings": lambda: admin_tools.settings(guild),
+                "/previous": lambda: admin_tools.previous(guild),
                 "/history": lambda: admin_tools.decisions(guild),
                 "/events": admin_tools.events}.get(self.path)
         if self.path in ("/queue","/members","/moderators"):
@@ -385,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/settings":
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                if not 0 < size <= 2048 or self.headers.get_content_type() != "application/json":
+                if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
                     return self.respond(400, "Неверный формат настроек")
                 values = json.loads(self.rfile.read(size))
                 with actions_lock:
