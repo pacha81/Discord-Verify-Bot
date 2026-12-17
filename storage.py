@@ -86,9 +86,11 @@ class Requests:
                 for field in ("note", "appeal", "original_roles", "undo_from"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} TEXT")
-                for field in ("note_actor", "resolved_by", "created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
+                for field in ("card_removed", "note_actor", "resolved_by", "created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} INTEGER")
+                db.execute("""CREATE INDEX IF NOT EXISTS cancelled_cards ON requests(guild_id, channel_id)
+                              WHERE status='cancelled' AND message_id IS NOT NULL AND card_removed IS NULL""")
                 db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS prompt_route ON requests(prompt_id)
                               WHERE prompt_id IS NOT NULL""")
                 db.execute("UPDATE requests SET changed_at=unixepoch() WHERE changed_at IS NULL")
@@ -297,3 +299,23 @@ class Requests:
                 original_roles=NULL,reason=NULL,moderator_id=NULL,decided_at=NULL,
                 changed_at=unixepoch(),appeal=NULL,resolved_by=NULL,reminded=NULL
                 WHERE id=? AND status='approving' AND undo_from IS NOT NULL""",(key,)).rowcount == 1
+
+    def cancel(self, row):
+        with self.open() as db:
+            return db.execute("""UPDATE requests SET status='cancelled', changed_at=unixepoch(),
+                    owner=NULL, lease=NULL, reminded=NULL, prompt_id=NULL
+                WHERE id=? AND guild_id=? AND user_id=? AND status=?
+                AND status IN ('awaiting','pending') AND message_id IS ?""",
+                (row['id'],row['guild_id'],row['user_id'],row['status'],row['message_id'])).rowcount == 1
+
+    def cancelled_cards(self, guild, channel):
+        with self.open() as db:
+            return db.execute("""SELECT id,guild_id,user_id,channel_id,message_id FROM requests
+                WHERE guild_id=? AND channel_id=? AND status='cancelled'
+                AND message_id IS NOT NULL AND card_removed IS NULL
+                ORDER BY id LIMIT 10""", (guild,channel)).fetchall()
+
+    def card_removed(self, key, message):
+        with self.open() as db:
+            db.execute("""UPDATE requests SET card_removed=1,audio_cleared=1
+                          WHERE id=? AND message_id=? AND status='cancelled'""", (key,message))

@@ -48,6 +48,7 @@ class ServerRuntime:
         self.min_server = max(0, int(self.option("MIN_SERVER_MINUTES") or 0))
         self.attempts = admission.BurstLimit(5, 300)
         self.recovery_lock = asyncio.Lock()
+        self.cleaning_cards = set()
         self.uploading: set[int] = set()
         self.upload_slots = asyncio.Semaphore(max(1, min(5, int(self.option("UPLOAD_LIMIT") or 3))))
         self.started = False
@@ -60,6 +61,35 @@ class ServerRuntime:
 
     async def db_call(self, method, *args, **kwargs):
         return await self.performance.timed("db", self.store.run(method, *args, **kwargs))
+
+    async def remove_cancelled_card(self, row):
+        key = row['id']
+        if (row['guild_id'] != self.cfg.guild or row['channel_id'] != self.cfg.review
+                or not row['message_id'] or key in self.cleaning_cards):
+            return False
+        guild = self.get_guild(self.cfg.guild)
+        if not guild or guild.unavailable:
+            return False
+        self.cleaning_cards.add(key)
+        try:
+            channel = guild.get_channel(self.cfg.review) or await guild.fetch_channel(self.cfg.review)
+            message = await channel.fetch_message(row['message_id'])
+            marker = f"Заявка №{key}\nУчастник: <@{row['user_id']}>"
+            if (message.author.id != self.user.id or message.id != row['message_id']
+                    or not message.content.startswith(marker)):
+                log.warning("Карточка №%s не соответствует отменённой заявке.", key)
+                return False
+            await message.delete()
+        except discord.NotFound as error:
+            if error.code != 10008:  # Unknown Message is already gone.
+                return False
+        except (discord.DiscordException, OSError, asyncio.TimeoutError) as error:
+            log.warning("Удаление карточки №%s отложено (%s).", key, type(error).__name__)
+            return False
+        finally:
+            self.cleaning_cards.discard(key)
+        await self.db_call(self.store.card_removed, key, row['message_id'])
+        return True
 
     async def remove_old_audio(self, hours):
         rows = await self.db_call(self.store.expired_audio, self.cfg.guild, self.cfg.review, hours)
@@ -85,6 +115,8 @@ class ServerRuntime:
             if guild is None or guild.unavailable:
                 log.error("Сервер %s недоступен.", self.cfg.guild)
                 return
+            for row in await self.db_call(self.store.cancelled_cards, self.cfg.guild, self.cfg.review):
+                await self.remove_cancelled_card(row)
             await self.db_call(self.store.maintain, self.cfg.guild, self.wait_minutes, self.retention)
             now = time.monotonic()
             self.verifying = {k:v for k,v in self.verifying.items() if v>now}
@@ -422,6 +454,10 @@ class ServerRuntime:
         row = await self.db_call(self.store.by_message, guild.id, interaction.channel_id, message.id)
         if row is None:
             await reply("Публикация заявки ещё не подтверждена. Повторите действие чуть позже.")
+            return
+        if row["status"] == "cancelled":
+            await reply("Участник отменил заявку.")
+            await self.remove_cancelled_card(row)
             return
         if row["status"] != "pending":
             await reply("Заявка уже обработана или обрабатывается.")

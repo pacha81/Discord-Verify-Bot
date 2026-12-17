@@ -46,9 +46,13 @@ async def answer(client, it, name):
             return f"№{row['id']} • {LABELS[row['status']]} • <t:{row['changed_at']}:R>"
         if row['status'] not in ('awaiting','pending'):
             return 'Операция уже выполняется.'
-        if await client.db_call(client.store.change,row['id'],row['status'],'cancelled'):
-            return 'Заявка отменена. Отправленное ранее сообщение в Discord сохраняется.'
-        return 'Статус изменился. Проверьте /status.'
+        if not await client.db_call(client.store.cancel, row):
+            return 'Статус изменился. Проверьте /status.'
+        if row['message_id'] is None:
+            return 'Заявка отменена.'
+        if await client.remove_cancelled_card(row):
+            return 'Заявка отменена. Карточка удалена из канала модерации.'
+        return 'Заявка отменена. Карточку пока не удалось удалить. Бот повторит попытку.'
     member = await client.member(it.guild,it.user.id)
     if not member or not member.get_role(client.cfg.moderator):
         return 'Нужна роль модератора.'
