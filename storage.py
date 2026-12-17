@@ -51,6 +51,10 @@ class Requests:
                 raise RuntimeError("База уже используется или недоступна.") from error
             with self.open() as db:
                 db.executescript("""
+                    CREATE TABLE IF NOT EXISTS verification_blocks (
+                        guild INTEGER NOT NULL, user INTEGER NOT NULL, expires INTEGER NOT NULL,
+                        reason TEXT NOT NULL, actor INTEGER NOT NULL, PRIMARY KEY(guild,user)
+                    );
                     CREATE TABLE IF NOT EXISTS requests (
                         id INTEGER PRIMARY KEY,
                         guild_id INTEGER NOT NULL,
@@ -93,6 +97,9 @@ class Requests:
 
     def start(self, guild_id, user_id):
         with self.open() as db:
+            if db.execute("""SELECT 1 FROM verification_blocks WHERE guild=? AND user=?
+                             AND expires>unixepoch()""", (guild_id,user_id)).fetchone():
+                return None
             db.execute("""
                 INSERT INTO requests (guild_id, user_id, status, created_at, changed_at)
                 VALUES (?, ?, 'awaiting', unixepoch(), unixepoch()) ON CONFLICT DO NOTHING
@@ -148,6 +155,7 @@ class Requests:
 
     def maintain(self, guild, minutes, days):
         with self.open() as db:
+            db.execute("DELETE FROM verification_blocks WHERE guild=? AND expires<=unixepoch()", (guild,))
             if minutes:
                 db.execute("""UPDATE requests SET status='cancelled', changed_at=unixepoch()
                     WHERE guild_id=? AND status='awaiting' AND changed_at<=unixepoch()-?""",
@@ -209,3 +217,19 @@ class Requests:
         with self.open() as db:
             return db.execute("""SELECT id,guild_id FROM requests WHERE user_id=? AND prompt_id=?
                 AND status='awaiting'""",(user,prompt)).fetchone()
+
+    def set_block(self, guild, user, minutes, reason, actor):
+        with self.open() as db:
+            if not minutes:
+                db.execute("DELETE FROM verification_blocks WHERE guild=? AND user=?", (guild,user))
+                return
+            db.execute("INSERT OR REPLACE INTO verification_blocks VALUES(?,?,unixepoch()+?,?,?)",
+                       (guild,user,minutes*60,reason,actor))
+            db.execute("""UPDATE requests SET status='cancelled',changed_at=unixepoch()
+                          WHERE guild_id=? AND user_id=? AND status='awaiting'""", (guild,user))
+
+    def blocked_until(self, guild, user):
+        with self.open() as db:
+            row = db.execute("""SELECT expires FROM verification_blocks
+                                WHERE guild=? AND user=? AND expires>unixepoch()""", (guild,user)).fetchone()
+            return row[0] if row else None

@@ -1,3 +1,4 @@
+import admission
 import time
 import asyncio
 import io
@@ -152,6 +153,10 @@ class ServerRuntime:
             guild=self.configured_guild,
         )(self.publish_entry)
         commands.register(self)
+        admission.register(self)
+        self.min_account = max(0, int(self.option("MIN_ACCOUNT_DAYS") or 0))
+        self.min_server = max(0, int(self.option("MIN_SERVER_MINUTES") or 0))
+        self.attempts = admission.BurstLimit(5, 300)
         self.recovery_lock = asyncio.Lock()
         self.uploading: set[int] = set()
         self.upload_slots = asyncio.Semaphore(max(1, min(5, int(self.option("UPLOAD_LIMIT") or 3))))
@@ -345,6 +350,8 @@ class ServerRuntime:
         if self.verifying.get(interaction.user.id, 0) > now:
             await interaction.response.send_message("Подождите 10 секунд перед повтором.", ephemeral=True)
             return
+        if not self.attempts.allow(interaction.user.id):
+            return await interaction.response.send_message("Слишком много попыток. Повторите через 5 минут.", ephemeral=True)
         self.verifying[interaction.user.id] = now + 10
         ack = self.performance.timed("ack", interaction.response.defer(ephemeral=True, thinking=True))
         if not self.started or interaction.guild is None:
@@ -364,10 +371,16 @@ class ServerRuntime:
         if member is None or not member.get_role(self.cfg.required):
             await interaction.followup.send("Подать заявку пока нельзя. У вас нет нужной роли.")
             return
+        warning = admission.eligibility(member, self.min_account, self.min_server)
+        if warning:
+            return await interaction.followup.send(warning)
         delay = int(self.option("REAPPLY_SECONDS") or 0)
         if delay > 0 and await self.db_call(self.store.recently_rejected, self.cfg.guild, member.id, delay):
             return await interaction.followup.send(f"Повторная подача доступна через {delay} секунд после отказа.")
         row = await self.db_call(self.store.start, self.cfg.guild, member.id)
+        if row is None:
+            expires = await self.db_call(self.store.blocked_until, self.cfg.guild, member.id)
+            return await interaction.followup.send(f"Подача ограничена до <t:{expires}:f>." if expires else "Повторите /verify.")
         if row["status"] != "awaiting":
             await interaction.followup.send("У вас уже есть активная заявка.")
             return
@@ -703,6 +716,7 @@ class VerifyBot(ServerRuntime, discord.Client):
         self.tree.error(self.interaction_error)
         self.servers = {cfg.guild:self}
         self.shared_uploads = asyncio.Semaphore(5)
+        self.dm_limit = admission.BurstLimit(10, 60)
         self.configure(cfg, os.environ)
         for profile in (extra or {}).values():
             other = Settings.load(profile)
@@ -777,6 +791,8 @@ class VerifyBot(ServerRuntime, discord.Client):
 
     async def on_message(self, message):
         if not isinstance(message.channel, discord.DMChannel) or message.author.bot:
+            return
+        if not self.dm_limit.allow(message.author.id):
             return
         prompt = getattr(getattr(message, "reference", None), "message_id", None)
         if len(self.servers) == 1:

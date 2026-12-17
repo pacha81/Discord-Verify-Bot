@@ -29,7 +29,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     def test_commands_and_buttons(self):
         for server in self.client.servers.values():
             commands = self.client.tree.get_commands(guild=server.configured_guild)
-            self.assertEqual(len(commands), 10)
+            self.assertEqual(len(commands), 11)
             self.assertIs(self.client.route(Mock(guild_id=server.cfg.guild)), server)
         self.assertIsNot(self.client.verifying, self.other.verifying)
         self.assertIs(self.client.shared_uploads, self.other.shared_uploads)

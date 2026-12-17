@@ -8,7 +8,7 @@ FIELDS = ('GUILD_ID', 'REQUIRED_ROLE_ID', 'VERIFIED_ROLE_ID', 'MODERATOR_ROLE_ID
           'REMINDER_VOICE_CHANNEL_ID', 'VERIFY_MODE', 'UPLOAD_LIMIT', 'QUEUE_LIMIT',
           'AWAIT_MINUTES', 'REAPPLY_SECONDS', 'ALERT_MINUTES', 'AUDIO_RETENTION_HOURS',
           'HISTORY_DAYS', 'APPROVE_TEXT', 'REJECT_TEXT', 'REVIEW_TITLE', 'HELP_TEXT',
-          'REJECTION_HINT')
+          'REJECTION_HINT', 'MIN_ACCOUNT_DAYS', 'MIN_SERVER_MINUTES')
 
 
 def extras(primary, root=ROOT):
@@ -29,7 +29,7 @@ def extras(primary, root=ROOT):
         for name in FIELDS[:6]:
             if not row.get(name,'').isascii() or not row[name].isdigit() or not 0<int(row[name])<2**63:
                 raise ValueError(f'Проверьте {name} в servers.json')
-        for key in FIELDS[9:16]:
+        for key in FIELDS[9:16] + FIELDS[-2:]:
             if key in row and not (row[key].isascii() and row[key].isdigit() and int(row[key])<=1000000):
                 raise ValueError(f'Некорректное число {key}')
         guild = str(int(row['GUILD_ID']))
