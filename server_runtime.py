@@ -43,6 +43,7 @@ class ServerRuntime:
         commands.register(self)
         admission.register(self)
         moderation.register(self)
+        commands.apply_access(self)
         self.min_account = max(0, int(self.option("MIN_ACCOUNT_DAYS") or 0))
         self.min_server = max(0, int(self.option("MIN_SERVER_MINUTES") or 0))
         self.attempts = admission.BurstLimit(5, 300)
@@ -554,6 +555,9 @@ class ServerRuntime:
         await reply(result)
 
     async def interaction_error(self, interaction, error):
+        if isinstance(error, app_commands.CheckFailure):
+            await interaction.response.send_message("Нужна роль модератора этого сервера.", ephemeral=True)
+            return
         log.error("Ошибка обработки взаимодействия (%s).", type(error).__name__, exc_info=error)
         message = "Произошла ошибка. Повторите действие позже или обратитесь к администратору."
         if interaction.response.is_done():

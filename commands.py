@@ -33,7 +33,7 @@ async def answer(client, it, name):
     if name == 'version':
         return f"Discord Verify Bot • v{VERSION}"
     if name == 'help':
-        return client.option('HELP_TEXT') or '/verify — заявка. Отправьте голосовую запись в ЛС. /status — статус. /cancel — отмена.'
+        return client.option('HELP_TEXT') or '/verify — заявка. Отправьте голосовую запись в ЛС. /status — статус. /cancel — отмена. /appeal — обжаловать отказ.'
     if name == 'health':
         if not it.permissions.manage_guild:
             return 'Нужно право управления сервером.'
@@ -53,3 +53,20 @@ async def answer(client, it, name):
     if not member or not member.get_role(client.cfg.moderator):
         return 'Нужна роль модератора.'
     return await client.db_call(client.store.report,guild,name)
+
+
+# Commands outside this list are private by default, including future commands.
+PUBLIC_COMMANDS = frozenset({'appeal', 'cancel', 'help', 'status', 'verify'})
+
+
+def apply_access(client):
+    async def is_moderator(interaction):
+        return (interaction.guild_id == client.cfg.guild
+                and isinstance(interaction.user, discord.Member)
+                and interaction.user.get_role(client.cfg.moderator) is not None)
+
+    for command in client.tree.get_commands(guild=client.configured_guild):
+        if command.name not in PUBLIC_COMMANDS:
+            # Discord uses this for the picker. Role overrides cannot bypass the check.
+            command.default_permissions = discord.Permissions.none()
+            command.add_check(is_moderator)
