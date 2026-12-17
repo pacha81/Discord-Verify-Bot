@@ -4,4 +4,4 @@ cryptography>=42
 psutil>=6,<8
 sqlcipher3==0.6.5
 pyotp>=2.9,<3
-pywin32>=306; sys_platform == "win32"
+pywin32>=312; sys_platform == "win32"
