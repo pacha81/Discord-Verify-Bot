@@ -1,3 +1,4 @@
+import undo
 """Request lifecycle for one Discord server. Shared client resources stay in bot.py."""
 import asyncio
 import io
@@ -97,6 +98,12 @@ class ServerRuntime:
                     member = await self.member(guild, row["user_id"])
                 except (discord.HTTPException, OSError, asyncio.TimeoutError):
                     log.warning("Не удалось восстановить решение по заявке №%s.", row["id"])
+                    continue
+                if row['undo_from']:
+                    try:
+                        await undo.recover(self, guild, member, row)
+                    except (discord.DiscordException, OSError, ValueError):
+                        log.warning("Сверка отмены №%s отложена.", row["id"])
                     continue
                 if member and member.get_role(self.cfg.verified) and not member.get_role(self.cfg.required):
                     if await self.db_call(self.store.change, row["id"], "approving", "approved",
@@ -432,8 +439,10 @@ class ServerRuntime:
             delivered = bool(recipient) and await self.dm(recipient, notice)
             return await self.finish_review(message, reply, "возвращена для повторной записи", delivered)
         if rejection is not None:
+            recipient = await self.member(guild, row["user_id"])
+            saved = undo.snapshot(recipient, self.cfg)
             if not await self.db_call(self.store.change, request_id, "pending", "rejected",
-                                     moderator_id=moderator.id, reason=rejection):
+                                     moderator_id=moderator.id, reason=rejection, original_roles=saved):
                 await reply("Заявка уже обработана или обрабатывается.")
                 return
             notice = self.option("REJECT_TEXT") or "Ваша заявка отклонена."
@@ -443,13 +452,13 @@ class ServerRuntime:
                 notice += f"\nПричина: {rejection}"
             notice += "\nДля новой заявки используйте /verify. Для пересмотра отказа — /appeal."
             try:
-                recipient = await self.fetch_user(row["user_id"])
+                recipient = recipient or await self.fetch_user(row["user_id"])
             except discord.HTTPException:
                 delivered = False
                 log.warning("Не удалось получить пользователя %s для уведомления.", row["user_id"])
             else:
                 delivered = await self.dm(recipient, notice)
-            await self.finish_review(message, reply, "отклонена", delivered)
+            await self.finish_review(message, reply, "отклонена", delivered, reversible=bool(saved))
             return
 
         if request_id in self.approving:
@@ -465,6 +474,7 @@ class ServerRuntime:
         if not await self.db_call(self.store.change, request_id, "pending", "approving", moderator_id=moderator.id):
             await reply("Заявка уже обработана или обрабатывается.")
             return
+        saved = None
         try:
             member = await self.member(guild, row["user_id"])
             if member is None or not member.get_role(self.cfg.required):
@@ -483,6 +493,7 @@ class ServerRuntime:
                             "Заявка доступна для повторной обработки.")
                 return
             roles = [r for r in member.roles if not r.is_default() and r != required and r != role]
+            saved = undo.snapshot(member, self.cfg)
             await member.edit(roles=[*roles, role], reason=f"Одобрена заявка №{request_id}")
         except (discord.HTTPException, OSError, asyncio.TimeoutError) as error:
             log.warning("Ошибка выдачи роли по заявке №%s (%s).", request_id, type(error).__name__)
@@ -495,9 +506,9 @@ class ServerRuntime:
                 await self.db_call(self.store.change, request_id, "approving", "pending")
                 await reply("Discord не подтвердил замену ролей. Проверьте права и повторите одобрение.")
                 return
-        await self.db_call(self.store.change, request_id, "approving", "approved", moderator_id=moderator.id)
+        await self.db_call(self.store.change, request_id, "approving", "approved", moderator_id=moderator.id, original_roles=saved)
         delivered, move_failed = await self.approval_notice(member)
-        await self.finish_review(message, reply, "одобрена", delivered, move_failed)
+        await self.finish_review(message, reply, "одобрена", delivered, move_failed, reversible=bool(saved))
 
     async def approval_notice(self, member):
         guild = member.guild
@@ -530,14 +541,14 @@ class ServerRuntime:
         detail = "Вы перемещены в закрытый голосовой канал." if moved else f"Вход в канал: {link}"
         return await self.dm(member, (self.option("APPROVE_TEXT") or "Ваша заявка одобрена.") + " " + detail), move_failed
 
-    async def finish_review(self, message, reply, decision, delivered, move_failed=False):
+    async def finish_review(self, message, reply, decision, delivered, move_failed=False, reversible=False):
         result = f"Заявка {decision}."
         if not delivered:
             result += " Личное сообщение участнику не доставлено."
         if move_failed:
             result += " Автоперемещение не удалось. Роль выдана."
         try:
-            await message.edit(content=f"{message.content}\n**{result}**", view=None)
+            await message.edit(content=f"{message.content}\n**{result}**", view=undo.UndoButton(self) if reversible else None)
         except discord.HTTPException:
             result += " Не удалось обновить сообщение с кнопками."
         await reply(result)

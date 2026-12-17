@@ -1,3 +1,4 @@
+import undo
 import discord_catalog
 import resilience
 import admission
@@ -55,6 +56,7 @@ class VerifyBot(ServerRuntime, discord.Client):
 
     async def setup_hook(self):
         self.add_view(Review(self))
+        self.add_view(undo.UndoButton(self))
         self.add_view(VerifyEntry(self))
         for worker in self.servers.values():
             try:

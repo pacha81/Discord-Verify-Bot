@@ -80,7 +80,7 @@ class Requests:
                 if "decided_at" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
                     db.execute("ALTER TABLE requests ADD COLUMN decided_at TEXT")
                 columns = {r[1] for r in db.execute("PRAGMA table_info(requests)")}
-                for field in ("note", "appeal"):
+                for field in ("note", "appeal", "original_roles", "undo_from"):
                     if field not in columns:
                         db.execute(f"ALTER TABLE requests ADD COLUMN {field} TEXT")
                 for field in ("note_actor", "resolved_by", "created_at", "changed_at", "owner", "lease", "reminded", "audio_cleared", "prompt_id"):
@@ -128,7 +128,7 @@ class Requests:
             """, (guild_id, channel_id, message_id)).fetchone()
 
     def change(self, request_id, before, after, *, source_message_id=None,
-               channel_id=None, message_id=None, moderator_id=None, reason=None):
+               channel_id=None, message_id=None, moderator_id=None, reason=None, original_roles=None):
         with self.open() as db:
             cursor = db.execute("""
                 UPDATE requests SET status = ?, changed_at=unixepoch(),
@@ -137,13 +137,13 @@ class Requests:
                     message_id = CASE WHEN ?='awaiting' THEN NULL ELSE COALESCE(?, message_id) END,
                     prompt_id = CASE WHEN status='pending' THEN NULL ELSE prompt_id END,
                     owner = NULL, lease = NULL, reminded = NULL,
-                    moderator_id = ?, reason = ?,
+                    moderator_id = ?, reason = ?, original_roles = ?,
                     decided_at = CASE WHEN ? IN ('approved','rejected')
                         THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE decided_at END
                 WHERE id = ? AND status = ?
                 AND (? != 'pending' OR ? = 'cancelled' OR owner IS NULL OR owner=? OR lease<=unixepoch())
             """, (after, source_message_id, channel_id, after, message_id, moderator_id,
-                  reason, after, request_id, before, before, after, moderator_id))
+                  reason, original_roles, after, request_id, before, before, after, moderator_id))
             return cursor.rowcount == 1
 
     def interrupted(self, guild_id, status):
@@ -272,3 +272,25 @@ class Requests:
             return db.execute("""SELECT 1 FROM requests WHERE guild_id=?
                 AND status IN ('awaiting','sending','pending','approving') LIMIT 1""",
                 (guild,)).fetchone() is not None
+
+    def reserve_undo(self, row):
+        with self.open() as db:
+            return db.execute("""UPDATE requests SET undo_from=status, status='approving'
+                WHERE id=? AND guild_id=? AND message_id=? AND status=? AND moderator_id=?
+                AND status IN ('approved','rejected') AND decided_at=?
+                AND unixepoch(decided_at) BETWEEN unixepoch()-899 AND unixepoch()
+                AND audio_cleared IS NULL AND original_roles IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.guild_id=requests.guild_id
+                                AND r.user_id=requests.user_id AND r.id>requests.id)""",
+                (row['id'], row['guild_id'], row['message_id'], row['status'],
+                 row['moderator_id'], row['decided_at'])).rowcount == 1
+
+    def end_undo(self, key, success):
+        with self.open() as db:
+            if not success:
+                return db.execute("""UPDATE requests SET status=undo_from,undo_from=NULL
+                    WHERE id=? AND status='approving' AND undo_from IS NOT NULL""", (key,)).rowcount == 1
+            return db.execute("""UPDATE requests SET status='pending',undo_from=NULL,
+                original_roles=NULL,reason=NULL,moderator_id=NULL,decided_at=NULL,
+                changed_at=unixepoch(),appeal=NULL,resolved_by=NULL,reminded=NULL
+                WHERE id=? AND status='approving' AND undo_from IS NOT NULL""",(key,)).rowcount == 1
