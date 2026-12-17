@@ -3,6 +3,7 @@ from collections import OrderedDict, deque
 import time
 
 import discord
+from performance import timed_callback
 
 
 class BurstLimit:
@@ -40,6 +41,7 @@ def register(client):
     @client.tree.command(name="verify_block", guild=client.configured_guild,
                          description="Ограничить подачу заявок. Укажите 0 минут для снятия запрета")
     @discord.app_commands.default_permissions(manage_guild=True)
+    @timed_callback(client, "verify_block")
     async def block(interaction: discord.Interaction, member: discord.Member,
                     minutes: discord.app_commands.Range[int, 0, 525600], reason: str):
         if interaction.guild_id != client.cfg.guild or not interaction.permissions.manage_guild:

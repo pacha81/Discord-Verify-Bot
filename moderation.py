@@ -1,5 +1,6 @@
 """Private moderation tools. No access to other servers or role changes."""
 import discord
+from performance import timed_callback
 from commands import LABELS
 
 
@@ -14,6 +15,7 @@ def register(client):
 
     @client.tree.command(name="case_history", guild=client.configured_guild,
                          description="Последние заявки участника и внутренние заметки")
+    @timed_callback(client, "case_history")
     async def history(interaction: discord.Interaction, member: discord.Member):
         await interaction.response.defer(ephemeral=True, thinking=True)
         if not await allowed(interaction):
@@ -25,6 +27,7 @@ def register(client):
 
     @client.tree.command(name="case_note", guild=client.configured_guild,
                          description="Обновить внутреннюю заметку к заявке")
+    @timed_callback(client, "case_note")
     async def note(interaction: discord.Interaction, number: int, text: str):
         await interaction.response.defer(ephemeral=True, thinking=True)
         if not await allowed(interaction):
@@ -36,6 +39,7 @@ def register(client):
 
     @client.tree.command(name="appeal", guild=client.configured_guild,
                          description="Попросить пересмотреть последний отказ")
+    @timed_callback(client, "appeal")
     async def appeal(interaction: discord.Interaction, text: str):
         await interaction.response.defer(ephemeral=True, thinking=True)
         reply = interaction.followup.send
@@ -53,6 +57,7 @@ def register(client):
 
     @client.tree.command(name="appeals", guild=client.configured_guild,
                          description="Показать обращения или закрыть обращение по номеру заявки")
+    @timed_callback(client, "appeals")
     async def appeals(interaction: discord.Interaction, close: int = 0):
         await interaction.response.defer(ephemeral=True, thinking=True)
         if not await allowed(interaction):

@@ -67,3 +67,13 @@ def timed_command(name):
             return await self.performance.timed(name, fn(self, *args, **kwargs))
         return wrapped
     return decorate
+
+
+def timed_callback(client, name):
+    """Measure the full interaction callback, including failed and denied commands."""
+    def decorate(fn):
+        @wraps(fn)
+        async def wrapped(*args, **kwargs):
+            return await client.performance.timed(name, fn(*args, **kwargs))
+        return wrapped
+    return decorate

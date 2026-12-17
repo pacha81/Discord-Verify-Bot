@@ -99,3 +99,30 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         cmd = self.client.tree.get_command('case_history', guild=self.other.configured_guild)
         await cmd.callback(it, Mock(id=7))
         it.followup.send.assert_awaited_once_with("Нужна роль модератора.", ephemeral=True)
+
+    async def test_one_failed_server_does_not_stop_others(self):
+        calls = []
+        async def callback(worker):
+            calls.append(worker.cfg.guild)
+            if worker.cfg.guild == 1:
+                raise TimeoutError
+        with self.assertLogs('verify', 'ERROR'):
+            await self.client.each_server(callback)
+        self.assertEqual(calls, [1, 11])
+
+    async def test_reminders_batched(self):
+        self.client.started = True
+        self.client.reconcile = AsyncMock()
+        self.client.option = lambda key: '1' if key=='ALERT_MINUTES' else '0'
+        channel = Mock(send=AsyncMock())
+        self.client.review_channel = AsyncMock(return_value=channel)
+        self.client.get_guild = Mock()
+        for n in range(5):
+            key = self.db.start(1, n+20)['id']
+            self.db.change(key,'awaiting','pending',message_id=100+n,channel_id=5)
+        with self.db.open() as db:
+            db.execute("UPDATE requests SET changed_at=unixepoch()-120")
+        await self.client.sweep()
+        self.client.review_channel.assert_awaited_once()
+        channel.send.assert_awaited_once()
+        self.assertFalse(self.db.overdue(1,1))
